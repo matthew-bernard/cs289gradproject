@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SCORES = os.path.join(ROOT, "results", "scores")
-OUT = os.path.join(ROOT, "paper", "figures")
+OUT = os.path.join(ROOT, "first-draft", "figures")
 TAUS = [0, 0.5, 0.7, 0.8, 0.9, 0.95, 0.99]
 
 BLUE, ORANGE, AQUA = "#2a78d6", "#eb6834", "#1baf7a"

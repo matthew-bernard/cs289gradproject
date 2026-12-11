@@ -1,0 +1,13 @@
+../results/scores/r1_filtered_tau0.9_train.jsonl: n=6218 acc=0.6689
+   tau   kept  coverage  pseudo-label acc
+  0.00   6218     1.000            0.6689
+  0.50   6171     0.992            0.6709
+  0.60   6028     0.969            0.6773
+  0.70   5900     0.949            0.6844
+  0.80   5699     0.917            0.6935
+  0.90   5451     0.877            0.7057
+  0.95   5243     0.843            0.7166
+  0.99   4816     0.775            0.7371
+wrote  5451 rows -> ../data/pseudolabels/round2/filtered_tau0.9.jsonl
+wrote  5451 rows -> ../data/pseudolabels/round2/oracle_tau0.9.jsonl
+wrote  6218 rows -> ../data/pseudolabels/round2/tau0.jsonl

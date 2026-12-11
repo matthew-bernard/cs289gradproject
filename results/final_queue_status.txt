@@ -1,0 +1,48 @@
+12-10 22:50:15 === queue start ===
+12-10 22:50:15 start eval base
+12-10 22:57:07 end eval base rc=0
+12-10 22:57:07 start eval filtered_tau0.9
+12-10 23:05:49 end eval filtered_tau0.9 rc=0
+12-10 23:05:49 start eval tau0
+12-10 23:15:10 end eval tau0 rc=0
+12-10 23:15:10 start eval oracle_tau0.9
+12-10 23:24:05 end eval oracle_tau0.9 rc=0
+12-10 23:24:05 start relabel train with round-1 filtered adapter
+12-10 23:50:21 end relabel rc=0
+12-10 23:50:21 start train round2_filtered_tau0.9 (    5451 examples, seed 0)
+12-11 00:28:45 end train round2_filtered_tau0.9 rc=0
+12-11 00:28:45 start eval round2_filtered_tau0.9
+12-11 00:37:43 end eval round2_filtered_tau0.9 rc=0
+12-11 00:37:43 start train filtered_tau0.9_s1 (    3985 examples, seed 1)
+12-11 01:05:56 end train filtered_tau0.9_s1 rc=0
+12-11 01:05:56 start eval filtered_tau0.9_s1
+12-11 01:14:35 end eval filtered_tau0.9_s1 rc=0
+12-11 01:14:35 start train tau0_s1 (    6218 examples, seed 1)
+12-11 01:59:41 end train tau0_s1 rc=0
+12-11 01:59:41 start eval tau0_s1
+12-11 02:08:26 end eval tau0_s1 rc=0
+12-11 02:08:26 start train filtered_tau0.9_s2 (    3985 examples, seed 2)
+12-11 02:34:46 end train filtered_tau0.9_s2 rc=0
+12-11 02:34:46 start eval filtered_tau0.9_s2
+12-11 02:42:18 end eval filtered_tau0.9_s2 rc=0
+12-11 02:42:18 start train tau0_s2 (    6218 examples, seed 2)
+12-11 03:21:31 end train tau0_s2 rc=0
+12-11 03:21:31 start eval tau0_s2
+12-11 03:29:03 end eval tau0_s2 rc=0
+12-11 03:29:03 start train filtered_tau0.95 (    3555 examples, seed 0)
+12-11 03:51:06 end train filtered_tau0.95 rc=0
+12-11 03:51:06 start eval filtered_tau0.95
+12-11 03:58:36 end eval filtered_tau0.95 rc=0
+12-11 03:58:36 start train filtered_tau0.7 (    5068 examples, seed 0)
+12-11 04:30:19 end train filtered_tau0.7 rc=0
+12-11 04:30:19 start eval filtered_tau0.7
+12-11 04:37:48 end eval filtered_tau0.7 rc=0
+12-11 04:37:48 start train filtered_tau0.5 (    5972 examples, seed 0)
+12-11 05:15:12 end train filtered_tau0.5 rc=0
+12-11 05:15:12 start eval filtered_tau0.5
+12-11 05:22:42 end eval filtered_tau0.5 rc=0
+12-11 05:22:42 === queue done ===
+12-11 05:23:24 start hint eval base
+12-11 05:30:36 end hint eval base rc=0
+12-11 05:30:36 start hint eval filtered_tau0.9
+12-11 05:38:38 end hint eval filtered_tau0.9 rc=0
