@@ -1,189 +1,193 @@
 % Slides for the final video (2--3 minutes). Compile in this folder: latexmk -pdf video-slides.tex
-% Figures come from ../final-report/figures (scripts/08_final_figures.py) and ../first-draft/figures.
-% \note{} lines are cue numbers for the recording, not a script; they do not appear in the PDF.
-\documentclass[aspectratio=169,10pt,t]{beamer}
+% Figures: ../first-draft/figures, ../final-report/figures; example questions: examples/ (ScienceQA test set).
+\documentclass[aspectratio=169,11pt]{beamer}
 \usepackage[T1]{fontenc}
-\usepackage[sfdefault]{inter}
-\usepackage{textcomp}
-\usepackage{graphicx}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{amsmath}
 
-% ---------------------------------------------------------------- look
-\definecolor{ink}{HTML}{1B2230}
-\definecolor{paper}{HTML}{F7F6F2}
-\definecolor{body}{HTML}{4A5160}
-\definecolor{accent}{HTML}{1F5FAF}
-\definecolor{warn}{HTML}{B5481B}
-\definecolor{soft}{HTML}{8FB8F0}
-\definecolor{mist}{HTML}{C9D1DC}
-\definecolor{card}{HTML}{FDFDFB}
-\definecolor{rule}{HTML}{E4E2DB}
-
+\definecolor{berkeleyblue}{HTML}{003262}
+\definecolor{calgold}{HTML}{FDB515}
+\setbeamercolor{structure}{fg=berkeleyblue}
+\setbeamercolor{alerted text}{fg=red!75!black}
 \setbeamertemplate{navigation symbols}{}
-\setbeamercolor{background canvas}{bg=paper}
-\setbeamercolor{normal text}{fg=ink}
-\setbeamercolor{frametitle}{fg=ink}
-\setbeamercolor{framesubtitle}{fg=accent}
-\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
-\setbeamertemplate{frametitle}{%
-  \vspace*{4mm}%
-  \ifx\insertframesubtitle\empty\else
-    {\footnotesize\bfseries\usebeamercolor[fg]{framesubtitle}\MakeUppercase{\insertframesubtitle}}\par\vspace{1mm}%
-  \fi
-  {\usebeamerfont{frametitle}\insertframetitle}\par\vspace{3mm}}
-\setbeamertemplate{footline}{%
-  \hfill{\scriptsize\color{body}\insertframenumber\,/\,\inserttotalframenumber}\hspace*{6mm}\vspace*{4mm}}
-\setbeamersize{text margin left=10mm,text margin right=10mm}
-\setbeamertemplate{enumerate items}{\textcolor{soft}{\bfseries\Large\insertenumlabel}}
+\setbeamertemplate{footline}{\hfill\scriptsize\color{gray}\insertframenumber\hspace{1.2em}\vspace{0.8em}}
+\setbeamertemplate{itemize items}[circle]
+\setbeamerfont{frametitle}{size=\Large}
 
-% A big number with a short label, for the right-hand column of figure slides.
-\newcommand{\stat}[3][accent]{%
-  {\color{#1}\fontsize{18}{21}\selectfont\bfseries #2}\par\vspace{0.8mm}
-  {\small\color{body}#3}\par\vspace{3.5mm}}
-% A figure on a white card that fills the current column.
-\newcommand{\figcard}[1]{%
-  \tikz\node[fill=card,draw=rule,rounded corners=2mm,inner sep=2.5mm]
-    {\includegraphics[width=\dimexpr\linewidth-5.5mm\relax]{#1}};}
-\newcommand{\ra}{\,\textrightarrow\,}
-\newcommand{\tauq}[1]{$\tau$\,=\,#1}
-
-\title{Self-training a small vision-language model on its own confident answers}
-\subtitle{SmolVLM-500M on ScienceQA image questions}
+\title{Can a Small Vision-Language Model Learn\\from Its Own Confident Answers?}
+\subtitle{Confidence-filtered self-training on ScienceQA}
 \author{Matthew Bernard \and Shiqi Yang}
-\date{CS 289A Graduate Project \textperiodcentered{} Fall 2026}
+\institute{UC Berkeley \quad CS 289A Final Project}
+\date{Fall 2026}
 
 \begin{document}
 
-% ---------------------------------------------------------------- 1. title
-{\setbeamercolor{background canvas}{bg=ink}
 \begin{frame}[plain]
-  \vspace*{12mm}
-  {\footnotesize\bfseries\color{soft}\MakeUppercase{\insertdate}}\par\vspace{4mm}
-  \begin{minipage}{0.85\textwidth}
-    \raggedright{\color{paper}\fontsize{25}{29}\selectfont\bfseries\inserttitle\par}
-  \end{minipage}\par\vspace{6mm}
-  {\Large\color{mist}\insertsubtitle}\par
-  \vspace{16mm}
-  {\normalsize\color{mist}Matthew Bernard \textperiodcentered{} Shiqi Yang}\par
-  \note{Placeholder title: change it to match the final report. Question: can a small VLM improve by fine-tuning on its own confident answers, with no labels?}
-\end{frame}}
+  \titlepage
+\end{frame}
 
-% ---------------------------------------------------------------- 2. setup
-\begin{frame}{Train on the model's own confident answers}{Setup}
-  \vspace{2mm}
+\begin{frame}{Motivation}
+  \begin{itemize}\setlength{\itemsep}{8pt}
+    \item Post-training usually needs labels (instruction data, preferences, \ldots)
+    \item Idea: let the model label its own data
+      \begin{itemize}
+        \item answer unlabeled questions, keep only the \emph{confident} answers
+        \item fine-tune on those answers
+      \end{itemize}
+    \item This helps large LLMs on reasoning tasks {\small (Huang et al., 2023)}
+    \item Known risk: confident mistakes get reinforced {\small (confirmation bias; Arazo et al., 2020)}
+  \end{itemize}
+  \vspace{12pt}
+  \textbf{Our question:} does this work for a \emph{small} vision-language model?
+\end{frame}
+
+\begin{frame}{Setup}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \includegraphics[width=\linewidth]{examples/test52.png}\\[2pt]
+      {\small Which of these states is farthest north?\\
+      A.~Florida \quad B.~Illinois\\ C.~Ohio \quad D.~New Hampshire}\\[4pt]
+      {\small Model: $p(\text{D}) = 0.997$ \quad (correct)}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \begin{itemize}\setlength{\itemsep}{6pt}
+        \item \textbf{Model:} SmolVLM-500M-Instruct
+        \item \textbf{Data:} ScienceQA questions with images\\
+          {\small 6,218 train / 2,097 val / 2,017 test}
+        \item One forward pass, read the probability of each option letter:
+          \[ c(x) = \max_i \; p(\text{letter}_i \mid x) \]
+        \item Gotcha: the model starts its reply with ``Answer:'', so we prefill it.
+          Without that, the letters get only 7\% of the probability.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Method}
+  \centering
   \begin{tikzpicture}[
-      box/.style={draw=rule,fill=card,rounded corners=2mm,text width=26.5mm,minimum height=29mm,
-                  inner sep=2.2mm,align=left,
-                  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}},
-      arr/.style={-{Triangle[length=2mm,width=2.4mm]},line width=1.1pt,draw=mist!70!body}]
-    \node[box,anchor=north west] (a) at (0,0)
-      {{\large\bfseries\color{accent}1\enspace\color{ink}Score}\\[1.5mm]
-       {\footnotesize\color{body}The base model answers every training question. Confidence = its top option probability.}};
-    \node[box,anchor=north west] (b) at ([xshift=4.5mm]a.north east)
-      {{\large\bfseries\color{accent}2\enspace\color{ink}Filter}\\[1.5mm]
-       {\footnotesize\color{body}Keep answers with confidence $\geq$\,$\tau$ as pseudo-labels. No gold labels used.}};
-    \node[box,anchor=north west] (c) at ([xshift=4.5mm]b.north east)
-      {{\large\bfseries\color{accent}3\enspace\color{ink}Fine-tune}\\[1.5mm]
-       {\footnotesize\color{body}LoRA (\textit{r}\,=\,8), one epoch, on the kept questions.}};
-    \node[box,anchor=north west] (d) at ([xshift=4.5mm]c.north east)
-      {{\large\bfseries\color{accent}4\enspace\color{ink}Evaluate}\\[1.5mm]
-       {\footnotesize\color{body}All 2,017 test image questions; exact McNemar test against the base model.}};
-    \foreach \x/\y in {a/b,b/c,c/d} \draw[arr] ([xshift=0.6mm]\x.east) -- ([xshift=-0.6mm]\y.west);
+      box/.style={draw, rounded corners=2pt, align=center, minimum height=1.1cm, inner sep=4pt, font=\footnotesize},
+      arr/.style={-{Stealth[length=2.2mm]}, thick},
+      node distance=0.45cm]
+    \node[box] (q) {train questions\\(no labels)};
+    \node[box, right=of q] (m) {SmolVLM\\answer $\hat y$, conf.\ $c$};
+    \node[box, right=of m] (f) {keep if\\$c \ge \tau$};
+    \node[box, right=of f] (l) {LoRA fine-tune\\on $\hat y$};
+    \node[box, right=of l] (t) {evaluate on\\2,017 test Qs};
+    \draw[arr] (q) -- (m); \draw[arr] (m) -- (f); \draw[arr] (f) -- (l); \draw[arr] (l) -- (t);
   \end{tikzpicture}
 
-  \vspace{5mm}
-  \begin{columns}[T]
-    \begin{column}{0.37\textwidth}\small\color{body}
-      {\color{ink}\bfseries Model} SmolVLM-500M-Instruct\par\vspace{2.5mm}
-      {\color{ink}\bfseries Baseline, \tauq{0}} train on all pseudo-labels
-    \end{column}
-    \begin{column}{0.59\textwidth}\small\color{body}
-      {\color{ink}\bfseries Data} ScienceQA image questions, 6,218 train / 2,017 test\par\vspace{2.5mm}
-      {\color{ink}\bfseries Oracle} same questions as \tauq{0.9}, gold labels
-    \end{column}
-  \end{columns}
-  \note{Confidence is read from the probabilities of the option letters after the prompt "Answer:". tau = 0.9 was chosen on the validation split. The oracle shows what the same training does with correct labels.}
+  \vspace{18pt}
+  \begin{minipage}{0.86\textwidth}
+  \begin{itemize}\setlength{\itemsep}{6pt}
+    \item $\tau = 0.9$ (picked on validation); also tried $\tau = 0, 0.5, 0.7, 0.95$
+    \item Baselines: \textbf{no filter} ($\tau = 0$), and an \textbf{oracle}: same questions, but gold labels
+    \item LoRA rank 8, one epoch, 3 seeds; McNemar test against the base model
+  \end{itemize}
+  \end{minipage}
 \end{frame}
 
-% ---------------------------------------------------------------- 3. pseudo-label quality
-\begin{frame}{A higher threshold gives cleaner pseudo-labels}{Pseudo-labels}
-  \begin{columns}[T]
-    \begin{column}{0.53\textwidth}
-      \figcard{../first-draft/figures/fig_tau.pdf}
+\begin{frame}{Filtering gives cleaner pseudo-labels \ldots}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \includegraphics[width=\linewidth]{../first-draft/figures/fig_tau.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      At $\tau = 0.9$ on the train split:
+      \begin{itemize}\setlength{\itemsep}{6pt}
+        \item keeps 64\% of the questions
+        \item label accuracy goes from 67\% to \textbf{78\%}
+        \item but 22\% of the kept labels are still wrong (876 questions)
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{\ldots but training on them does not help}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \begin{tikzpicture}
+        \node[anchor=south west, inner sep=0] (img) at (0,0) {\includegraphics[width=\linewidth]{../final-report/figures/fig_finetune.pdf}};
+        \begin{scope}[x={(img.south east)}, y={(img.north west)}]
+          \draw[red!80!black, very thick] (0.875,0.74) ellipse (0.085 and 0.13);
+          \node[red!80!black, font=\small\bfseries, anchor=east] at (0.78,0.96) {gold labels: $+11$ pts};
+          \draw[red!80!black, thick, -{Stealth[length=2mm]}] (0.785,0.95) -- (0.82,0.86);
+        \end{scope}
+      \end{tikzpicture}
     \end{column}
     \begin{column}{0.43\textwidth}
-      \vspace{3mm}
-      \stat{64\%}{of training questions kept at \tauq{0.9}}
-      \stat{67\%\ra78\%}{pseudo-label accuracy, all questions vs.\ \tauq{0.9}}
-      \stat[warn]{22\%}{of the kept labels are still wrong}
+      Test accuracy (2,017 questions):
+      \begin{itemize}\setlength{\itemsep}{5pt}
+        \item base: 65.8\%
+        \item filtered, $\tau = 0.9$: 65.6 $\pm$ 0.4\%
+        \item no filter: 65.7 $\pm$ 0.2\%
+        \item none of the 6 runs is significantly different (McNemar $p \ge 0.39$)
+        \item $\tau = 0.95$ is \alert{worse}: 63.1\%
+      \end{itemize}
+      \vspace{4pt}
+      So the training works; the labels are the problem.
     \end{column}
   \end{columns}
-  \note{Train split, base model. tau = 0.9 keeps 3,985 of 6,218 questions; 78.0\% of those labels are right. The validation curve is about 3 points lower than train.}
 \end{frame}
 
-% ---------------------------------------------------------------- 4. fine-tuning results
-\begin{frame}{No self-training setting beats the base model}{Fine-tuning results}
+\begin{frame}{Why? The model avoids answer ``A''}
   \begin{columns}[T]
-    \begin{column}{0.47\textwidth}
-      \figcard{../final-report/figures/fig_finetune.pdf}\par\vspace{1.5mm}
-      {\scriptsize\color{body}Test accuracy on 2,017 questions; dots are seeds 0--2}
+    \begin{column}{0.4\textwidth}
+      \includegraphics[width=\linewidth]{examples/test1108.png}\\[2pt]
+      {\small Which of these states is farthest east?\\
+      A.~New York \quad B.~Ohio\\ C.~Colorado \quad D.~Mississippi}\\[4pt]
+      {\small Model: $p(\text{B}) = 0.99$ \quad \alert{(answer is A)}}
     \end{column}
-    \begin{column}{0.47\textwidth}
-      \figcard{../final-report/figures/fig_sweep.pdf}\par\vspace{1.5mm}
-      {\scriptsize\color{body}Test accuracy vs.\ the threshold $\tau$ for the training set}
+    \begin{column}{0.57\textwidth}
+      \begin{tikzpicture}
+        \node[anchor=south west, inner sep=0] (img) at (0,0) {\includegraphics[width=0.78\linewidth]{../final-report/figures/fig_letter.pdf}};
+        \begin{scope}[x={(img.south east)}, y={(img.north west)}]
+          \draw[red!80!black, very thick] (0.255,0.37) ellipse (0.07 and 0.13);
+        \end{scope}
+      \end{tikzpicture}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item 35\% of answers are A; the model says A only 15\% of the time
+        \item 79\% of the wrong labels kept at $\tau = 0.9$ are A questions
+        \item so self-training teaches it to avoid A even more
+      \end{itemize}
     \end{column}
   \end{columns}
-  \note{Base 65.8\%. Filtered tau = 0.9: 65.6 +- 0.4 over 3 seeds; tau = 0: 65.7 +- 0.2. No seed or threshold is significantly better (McNemar p >= 0.19). tau = 0.95 is worse: -2.7 points, p < 0.001. Oracle with gold labels: 77.1\%, +11.3 points, p < 0.001.}
 \end{frame}
 
-% ---------------------------------------------------------------- 5. letter bias
-\begin{frame}{The model rarely answers A}{Why gold labels help}
-  \begin{columns}[T]
-    \begin{column}{0.53\textwidth}
-      \figcard{../final-report/figures/fig_letter.pdf}
+\begin{frame}{A second round makes it worse}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \includegraphics[width=\linewidth]{../final-report/figures/fig_tau.pdf}
     \end{column}
     \begin{column}{0.43\textwidth}
-      \vspace{3mm}
-      \stat{15\%}{of the base model's answers are A, though A is correct for 35\% of questions}
-      \stat{37\% vs.\ 85\%}{base accuracy when the answer is A vs.\ B}
-      \stat[warn]{11\%}{of \tauq{0.9} pseudo-labels are A, so self-training keeps the bias}
+      Relabel the train set with the round-1 model, filter at $\tau = 0.9$ again:
+      \begin{itemize}\setlength{\itemsep}{6pt}
+        \item wrong labels let through: 876 $\to$ \alert{1,604}
+        \item test accuracy: 65.8\% $\to$ 64.7\% ($p = 0.05$)
+        \item confidence on wrong answers: 0.81 $\to$ 0.93 $\to$ 0.97
+      \end{itemize}
+      \vspace{4pt}
+      The model gets more sure of its mistakes, so the filter keeps more of them.
     \end{column}
   \end{columns}
-  \note{The oracle gains 228 questions in net, and 281 of them are questions whose answer is A. With tau = 0.95 only 8.8\% of pseudo-labels are A, and accuracy on A questions falls to 27.8\%, which explains that model's drop.}
 \end{frame}
 
-% ---------------------------------------------------------------- 6. second round
-\begin{frame}{A second round admits more wrong labels}{Second round}
-  \begin{columns}[T]
-    \begin{column}{0.50\textwidth}
-      \figcard{../final-report/figures/fig_tau.pdf}
-    \end{column}
-    \begin{column}{0.46\textwidth}
-      \vspace{1mm}
-      \stat[warn]{876\ra1,604}{wrong labels kept at \tauq{0.9}, round 1\ra round 2}
-      \stat{65.8\%\ra64.7\%}{test accuracy, base\ra round 2 (\textit{p}\,=\,0.05)}
-      \stat[warn]{0.81\ra0.97}{mean confidence on wrong test answers, base\ra round 2}
-    \end{column}
-  \end{columns}
-  \note{The round-1 model relabels the train split. At tau = 0.9 it keeps 5,451 questions instead of 3,985, but only 70.6\% are right. The new ones come from the 2,233 questions it never trained on: 1,467 now pass, and only half of them are right. Mean confidence on wrong answers: 0.807 base, 0.929 round 1, 0.966 round 2.}
-\end{frame}
+\begin{frame}{Summary}
+  \begin{itemize}\setlength{\itemsep}{8pt}
+    \item Training SmolVLM-500M on its own confident answers did not help\\
+      {\small (3 seeds, 5 thresholds, full test set)}
+    \item Same questions with gold labels: $+11$ points, so the bottleneck is the labels
+    \item Self-training reinforces what the model already believes: its bias against ``A'' and its confident mistakes
+  \end{itemize}
+  \vspace{10pt}
+  {\small\textbf{Limitations:} one model and one dataset; no chain-of-thought; ScienceQA may be in SmolVLM's training data}
 
-% ---------------------------------------------------------------- 7. takeaways
-{\setbeamercolor{background canvas}{bg=ink}
-\setbeamercolor{frametitle}{fg=paper}
-\setbeamercolor{framesubtitle}{fg=soft}
-\begin{frame}{What we found}{Takeaways}
-  \vspace{2mm}
-  \begin{enumerate}\setlength{\itemsep}{3.5mm}\large\color{paper}
-    \item Confident pseudo-labels did not improve SmolVLM-500M on ScienceQA, across 3 seeds and 5 thresholds.
-    \item Gold labels on the same questions add 11 points, so the training works and the labels are the bottleneck.
-    \item Self-training keeps the model's own bias and inflates its confidence; a second round makes both worse.
-  \end{enumerate}
-  \vspace{8mm}
-  {\scriptsize\color{mist}Limits: one model and one dataset \textperiodcentered{} no hint in the main runs (adding it: +2.7 points)
-  \textperiodcentered{} ScienceQA may be in SmolVLM's training data}\par
-  \note{Future work: chain-of-thought rationales as pseudo-labels, larger models, recalibrated confidence, the hint during training.}
-\end{frame}}
+  \vspace{14pt}
+  {\small Code and results: \texttt{github.com/matthew-bernard/cs289gradproject}}
+
+  \vspace{10pt}
+  \centering\large Thanks!
+\end{frame}
 
 \end{document}
