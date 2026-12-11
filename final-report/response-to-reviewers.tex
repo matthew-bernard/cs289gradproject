@@ -13,8 +13,17 @@
 \setlist{itemsep=2pt, topsep=2pt, leftmargin=*}
 \newcommand{\rev}[1]{\textit{\color{black!70}#1}}
 
-\begin{document}
+% Video link (Google Drive, Final_video.mp4, anyone with the link can view).
+\newcommand{\videourl}{\url{https://drive.google.com/file/d/1rml3AE5c0XH1FVIqqg9Rllqq71H_ptln/view?usp=drive_link}}
 
+\begin{document}
+\setcounter{page}{11} % continue numbering after the 10-page report
+
+\noindent\fbox{\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule}
+\textbf{End of the final report.} The pages that follow are not part of the paper and do not count toward the 8-page limit. They contain (1) our response to the reviewers and (2) the link to our project video, at the end of this document.
+\end{minipage}}
+
+\vspace{8pt}
 {\large\bfseries Response to Reviewers}\\[2pt]
 CS 289A Graduate Project, Group 20 (Matthew Bernard, Shiqi Yang)\\
 Final report: \emph{Can a Small Vision-Language Model Learn from Its Own Confident Answers? Confidence-Filtered Self-Training on ScienceQA}
@@ -122,5 +131,11 @@ Table~1 now reports this for every threshold, and Figure~1 shows it as a dashed 
 
 We have not, and we agree that this is the most important open question for whether the conclusion generalizes. As argued in \S4.3, chain-of-thought sampling is the one setting where the sampled signal can differ from the single-pass confidence, and rationales could carry information beyond the predicted letter. We did not run it for two reasons. First, it requires generating and parsing several free-form responses per training question, about 50,000 generations for 6,218 questions at $k = 8$, which was beyond our laptop compute budget. Second, it changes the training target from a letter to a rationale, which is a different method rather than an ablation of ours. We list it as the first direction for future work in the conclusion.
 \end{enumerate}
+
+\section*{Project Video}
+
+\noindent\fbox{\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule}
+\textbf{Video link (under 3 minutes):}\\[2pt] {\small\videourl}
+\end{minipage}}
 
 \end{document}
