@@ -37,3 +37,7 @@ grad-project-firstdraft.tex
 
 # Pandoc keep-tex outputs
 grad-project-*.tex
+*.nav
+*.snm
+*.toc
+*.vrb
