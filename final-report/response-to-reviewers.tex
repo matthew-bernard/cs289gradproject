@@ -1,0 +1,126 @@
+\documentclass[10pt]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlist{itemsep=2pt, topsep=2pt, leftmargin=*}
+\newcommand{\rev}[1]{\textit{\color{black!70}#1}}
+
+\begin{document}
+
+{\large\bfseries Response to Reviewers}\\[2pt]
+CS 289A Graduate Project, Group 20 (Matthew Bernard, Shiqi Yang)\\
+Final report: \emph{Can a Small Vision-Language Model Learn from Its Own Confident Answers? Confidence-Filtered Self-Training on ScienceQA}
+
+We thank both reviewers for careful and useful reviews. The two reviews raised overlapping concerns, and most of them could be addressed with new experiments, which we ran for the final report. Section numbers below refer to the final report.
+
+\textbf{Summary of changes.}
+\begin{itemize}
+  \item \textbf{Full test split and seeds.} All models are now evaluated on the full 2,017-question test split, and the two main settings are repeated with three seeds (Table~2).
+  \item \textbf{Downstream threshold sweep.} We fine-tune with $\tau \in \{0, 0.5, 0.7, 0.9, 0.95\}$ instead of only $\tau \in \{0, 0.9\}$.
+  \item \textbf{Second round of self-training.} We relabel the training split with the round-1 model, filter at the same threshold, and train and evaluate a round-2 model (\S6.5, Table~1, Figure~1).
+  \item \textbf{Title and framing.} The title no longer claims self-consistency. \S4.3 now explains how the single-pass confidence relates to sampled majority voting, and where it does not.
+  \item \textbf{New analysis.} A letter-bias analysis (\S6.4) explains why filtering does not help, why the strictest threshold hurts, and where the oracle's gain comes from.
+  \item \textbf{Other additions.} A discussion of data contamination (\S7), TPT in the related work (\S2.2), a comparison with published ScienceQA results, and a \texttt{hint} ablation (\S6.1).
+\end{itemize}
+
+\section*{Reviewer 1}
+
+\begin{enumerate}[label=\textbf{1.\arabic*}]
+\item \rev{The claims regarding self-consistency are not fully supported, since all experiments rely on single-pass softmax confidence; the equivalence of the two consistency signals remains unverified.}
+
+We agree that the first draft overstated this. We changed the title and the introduction so that the paper claims only what it tests: filtering by the single-pass confidence. We also replaced the unfinished sampling subsection with an argument for why the two signals coincide in our setting (\S4.3). With the `` Answer:'' prefill, the answer is a single token, and the option letters hold essentially all of the next-token probability (minimum 0.9996 on the test split). Sampling $k$ answers at $T = 1$ therefore draws $k$ letters from the option distribution. The majority vote converges to the argmax, and its frequency converges to the softmax confidence, with sampling noise of order $\sqrt{c(1-c)/k}$. A temperature below 1 sharpens the distribution without changing the most likely answer. Thresholding the sampled vote therefore selects, up to noise and a shift in the effective threshold, the same pseudo-labels as thresholding the confidence. For this reason we did not spend compute on the sampled version. We state explicitly that the argument does not cover chain-of-thought sampling, where votes aggregate over different reasoning paths; we list this as a limitation and as future work.
+
+\item \rev{Only one round of self-training has been conducted, so the multi-round error propagation mechanism remains unverified.}
+
+We ran the second round (\S6.5).
+\begin{itemize}
+  \item \textbf{More wrong labels pass the filter.} Relabeling the training split with the round-1 model and filtering at $\tau = 0.9$ keeps 5,451 questions instead of 3,985. Their pseudo-label accuracy is 70.6\% instead of 78.0\%, so the number of wrong labels that pass the filter rises from 876 to 1,604.
+  \item \textbf{Where they come from.} The round-1 model reproduces all but two of its own training labels (one corrected, one broken), so the original errors stay. The new pseudo-labels come from questions it was not trained on, where only 50.4\% of the newly admitted labels are correct.
+  \item \textbf{Effect on the model.} The round-2 model reaches 64.7\%, 1.1 points below the base model ($p = 0.05$). Its mean confidence on wrong answers rises from 0.807 (base) to 0.929 (round 1) and 0.966 (round 2).
+\end{itemize}
+This is direct evidence for the mechanism that the first draft could only predict.
+
+\item \rev{Evaluating only 500 of the 2,017 test questions, with a single model and random seed, limits statistical power and generalizability.}
+
+All results now use the full test split. The filtered ($\tau = 0.9$) and unfiltered ($\tau = 0$) settings are repeated with three seeds: they reach 65.6 $\pm$ 0.4\% and 65.7 $\pm$ 0.2\%, against 65.8\% for the base model and 77.1\% for the oracle. Table~2 lists every run with its paired McNemar test. We did not add a second model. Each fine-tuning run takes about 30 minutes on a laptop, plus scoring of the training and test splits, and we chose to spend the available compute on seeds, thresholds, and the second round, which both reviewers asked for. We note the single model in the limitations.
+
+\item \rev{I recommend evaluating multiple confidence thresholds in downstream fine-tuning, rather than only comparing $\tau = 0$ and $\tau = 0.9$.}
+
+Done. Fine-tuning with $\tau = 0$, 0.5, 0.7, 0.9, and 0.95 gives 65.7\%, 65.2\%, 65.4\%, 65.4\%, and 63.1\%. No threshold improves on the base model, and $\tau = 0.95$ is significantly worse (37 fixed, 91 broken, $p < 0.001$), even though its pseudo-labels are the most accurate (80.7\%). This suggestion led to our most interesting new finding (\S6.4). The model rarely answers ``A'', and confident pseudo-labels inherit this bias: 79\% of the wrong labels kept at $\tau = 0.9$ belong to questions whose answer is A. Raising the threshold removes even more A labels, so the $\tau = 0.95$ model loses 63 questions on A questions alone. This sharpens the point that higher pseudo-label accuracy need not mean a better model.
+
+\item \rev{Are the negative findings consistent across multiple random seeds and the full ScienceQA image-based test split?}
+
+Yes. Rerunning the first-draft models on the full split reproduces their predictions on the original 500 questions exactly. On all 2,017 questions, none of the six self-training runs differs significantly from the base model (McNemar $p$ between 0.39 and 1.00). Different seeds of the same setting agree on 96--97\% of test predictions.
+\end{enumerate}
+
+\section*{Reviewer 2}
+
+\begin{enumerate}[label=\textbf{2.\arabic*}]
+\item \rev{The title mentions self-consistency, even though the authors only test single-pass softmax confidence.}
+
+Agreed; the title is changed. See our response 1.1 for the argument in \S4.3 relating the two signals.
+
+\item \rev{Since only one round of self-training was performed, we cannot really see how these errors accumulate over multiple rounds.} (and Question 2)
+
+We ran a second round; see response 1.2 above for the numbers and response 2.9 below for the pseudo-label accuracy at each threshold.
+
+\item \rev{The lack of improvement is also somewhat expected since the initial training loss on the filtered dataset is already very low (0.0045).}
+
+We partly agree, and the low loss is in fact the explanation we give for why correct, confident pseudo-labels add little. But we do not think the low loss makes the overall result predictable. Three new results show that low loss is not the whole story.
+\begin{itemize}
+  \item The unfiltered set ($\tau = 0$) and the round-2 set start with much higher losses (0.08--0.09 and 0.070), so there is something to learn. Neither improves, and round 2 gets worse.
+  \item The $\tau = 0.95$ set has the lowest loss of all (0.0017), yet it is the only threshold that significantly changes accuracy, downward.
+  \item The letter-bias analysis shows that self-training does change the model's behavior, systematically and in the wrong direction.
+\end{itemize}
+A model that learns nothing would stay where it is; ours learns its own biases. We also corrected the number: on the full training logs, the loss over the first 10\% of updates is 0.003--0.007 across seeds (the 0.0045 in the first draft was the average over the first 20 updates of one run).
+
+\item \rev{Each experiment uses only a single seed, which matters given how few questions flip.}
+
+The two main settings now have three seeds each, and every run is evaluated on the full test split, which roughly quadruples the number of flips per comparison (Table~2; see response 1.3).
+
+\item \rev{It is unclear whether SmolVLM has seen ScienceQA during its original training.} (and Question 1: \rev{If so, how might this affect the interpretation of the results?})
+
+Thank you for raising this; we looked into it (\S7).
+\begin{itemize}
+  \item \textbf{Evidence that the model may have seen ScienceQA.} The SmolVLM paper states that its vision training uses a mixture of the datasets used for Idefics2 (Lauren\c{c}on et al., 2024). The released Idefics2 collection, The Cauldron, contains a ScienceQA subset, so the base model has likely seen ScienceQA questions, most plausibly from the training split.
+  \item \textbf{Our own test is inconclusive.} Base accuracy is 67.0\% on train, 64.2\% on validation, and 65.8\% on test. Train is above validation ($p = 0.02$), but test differs significantly from neither ($p = 0.31$ and $0.30$), so the split comparison neither confirms nor rules out memorization.
+  \item \textbf{Effect on interpretation.} All compared models start from the same base model, so contamination does not bias the comparison between self-training, no filtering, and the oracle. It could, however, make the base model overconfident on training questions and contribute to the low training loss, which would make self-training even less informative. Absolute accuracies should also be read with this caveat.
+\end{itemize}
+We describe this in the limitations rather than claiming evidence either way.
+
+\item \rev{Another relevant paper is Test-Time Prompt Tuning (TPT; Shu et al., 2022) \ldots it would be interesting to discuss how that approach differs.}
+
+Thank you; we added TPT to \S2.2. Both methods rely only on the model's own confident predictions. TPT, however, adapts to one test sample at a time, tunes only a text prompt, and minimizes the entropy of the prediction averaged over confident augmented views. We fine-tune the model weights once, on hard pseudo-labels from the training split, and evaluate the adapted model on a separate test split.
+
+\item \rev{My main concern is the significance of the findings, since the negative result is fairly predictable and the stronger experiments are left for future work.}
+
+We respectfully disagree that the result was predictable in advance. Several prior results point the other way:
+\begin{itemize}
+  \item Self-training on majority-vote answers improves large language models (Huang et al., 2023).
+  \item Thresholded pseudo-labeling is effective in semi-supervised vision (Sohn et al., 2020).
+  \item In our own setup, filtering raised pseudo-label accuracy by 11 points, and gold labels on the same questions improve accuracy by 11.3 points. The fine-tuning pipeline can therefore learn, and it was an open question whether more accurate pseudo-labels would help.
+\end{itemize}
+Reviewer 1 also found the negative result meaningful for this reason. More importantly, the stronger experiments are no longer left for future work: the full test split, three seeds, the threshold sweep, and the second round are all in the final report. The final report also identifies a concrete mechanism, amplification of a letter bias, that is not obvious a priori. It explains why the most accurate pseudo-labels produce the worst model, and that most of the oracle's gain comes from correcting the same bias.
+
+\item \rev{Minor comments: Section 2.3 mentions a multi-round study that was not run; the phrase ``29 corrected in each direction'' is unclear.}
+
+\S2.3 now points to the second round, which we ran (\S6.5). The image-splitting sentence is rewritten (\S4.1). The two settings give different answers on 71 questions: 29 are right only with splitting, 29 only without it, and 13 are wrong under both.
+
+\item \rev{Question 2: How does the accuracy of the pseudo-labels change at different confidence thresholds after another round of self-training?}
+
+Table~1 now reports this for every threshold, and Figure~1 shows it as a dashed curve. At every $\tau$, the round-1 model keeps more questions with less accurate labels than the base model. For example, at $\tau = 0.9$ it keeps 88\% of the training split instead of 64\%, with 70.6\% accuracy instead of 78.0\%; at $\tau = 0.99$ it keeps 77\% instead of 45\%, with 73.7\% accuracy instead of 84.7\%. The coverage--accuracy curve does not move toward better labels; each threshold simply admits more of the model's errors. This was a very helpful suggestion.
+
+\item \rev{Question 3: Have the authors tried generating full reasoning responses using chain-of-thought instead of just predicting answer letters?}
+
+We have not, and we agree that this is the most important open question for whether the conclusion generalizes. As argued in \S4.3, chain-of-thought sampling is the one setting where the sampled signal can differ from the single-pass confidence, and rationales could carry information beyond the predicted letter. We did not run it for two reasons. First, it requires generating and parsing several free-form responses per training question, about 50,000 generations for 6,218 questions at $k = 8$, which was beyond our laptop compute budget. Second, it changes the training target from a letter to a rationale, which is a different method rather than an ablation of ours. We list it as the first direction for future work in the conclusion.
+\end{enumerate}
+
+\end{document}

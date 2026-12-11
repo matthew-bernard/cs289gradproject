@@ -17,12 +17,12 @@
 
 \newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 
-\icmltitlerunning{Self-Consistency as an Unsupervised Post-Training Signal for VQA}
+\icmltitlerunning{Confidence-Filtered Self-Training for a Small Vision-Language Model}
 
 \begin{document}
 
 \twocolumn[
-  \icmltitle{Self-Consistency as an Unsupervised Post-Training Signal\\for Visual Question Answering}
+  \icmltitle{Can a Small Vision-Language Model Learn from Its Own Confident Answers?\\Confidence-Filtered Self-Training on ScienceQA}
 
   \begin{icmlauthorlist}
     \icmlauthor{Matthew Bernard}{ucb}
@@ -34,7 +34,7 @@
   \icmlcorrespondingauthor{Matthew Bernard}{mattb@berkeley.edu}
   \icmlcorrespondingauthor{Shiqi Yang}{shiqiy@berkeley.edu}
 
-  \icmlkeywords{Unsupervised post-training, self-consistency, pseudo-labeling, vision-language models, VQA}
+  \icmlkeywords{Unsupervised post-training, self-training, pseudo-labeling, confidence, vision-language models, VQA}
 
   \vskip 0.3in
 ]
@@ -42,78 +42,57 @@
 \printAffiliationsAndNotice{}
 
 \begin{abstract}
-Unsupervised post-training adapts a pre-trained model without human labels by letting the model generate its own training signal. We study whether self-consistency can serve as such a signal for a small vision-language model on visual question answering. Using SmolVLM-500M-Instruct on the image-based questions of ScienceQA, we read the model's probability over the answer options in a single forward pass, keep training questions whose confidence exceeds a threshold, and fine-tune the model on its own predictions with LoRA. Along the way, we find that the position at which option probabilities are read matters: an instruction-tuned model places only 7\% of its probability on the option letters at the end of the prompt, and prefilling ``Answer:'' fixes this. Confidence filtering raises pseudo-label accuracy on the validation split from 64.2\% to 74.3\% at $\tau = 0.9$. Fine-tuning on these pseudo-labels, however, leaves test accuracy unchanged (64.8\%, versus 65.8\% without filtering; neither differs significantly from the base model) and makes the model more confident on its wrong answers. Fine-tuning on ground-truth labels for the same questions reaches 77.2\%. Self-consistency therefore mostly reinforces what the model already believes, which is the mechanism behind error propagation in self-training.
+Unsupervised post-training adapts a pre-trained model without human labels by letting the model generate its own training signal. We test whether a small vision-language model can improve on visual question answering by fine-tuning on its own confident answers. Using SmolVLM-500M-Instruct on the image questions of ScienceQA, we read the model's probability over the answer options in a single forward pass, keep training questions whose confidence exceeds a threshold $\tau$, and fine-tune the model on its own predictions with LoRA. For single-letter answers, this confidence is the noise-free limit of majority voting over sampled answers. Filtering at $\tau = 0.9$ raises pseudo-label accuracy on the training split from 67.0\% to 78.0\%, yet fine-tuning leaves accuracy on the 2,017 test questions unchanged: 65.6 $\pm$ 0.4\% over three seeds, against 65.8\% for the base model and 65.7 $\pm$ 0.2\% without filtering. No threshold between 0 and 0.95 helps, and $\tau = 0.95$ hurts (63.1\%, $p < 0.001$). Training on gold labels for the same questions reaches 77.1\%. Two mechanisms explain the gap. First, the model rarely answers ``A'', and confident pseudo-labels inherit this bias: 79\% of the wrong labels kept at $\tau = 0.9$ belong to questions whose answer is A. Second, self-training makes the model more confident in its errors, so a second round admits 1,604 wrong pseudo-labels instead of 876 and lowers test accuracy to 64.7\%.
 \end{abstract}
 
 \section{Introduction}
 
 Post-training has become the standard way to adapt pre-trained foundation models to downstream tasks. Instead of the massive corpora used in pre-training, post-training relies on smaller, targeted data, for example through supervised instruction tuning \citep{wei2022flan}, preference-based alignment \citep{ouyang2022instructgpt}, or reinforcement learning \citep{chu2025sft}. Most of these methods still depend on human-provided labels or preferences, which are costly to collect and unavailable for many new tasks and domains. This motivates \emph{unsupervised} post-training, in which the model generates its own training signal from unlabeled inputs.
 
-A natural source of such a signal is \emph{self-consistency}: when a model is sampled several times on the same input, agreement among its answers tends to indicate that the answer is correct \citep{wang2023selfconsistency}. \citet{huang2023selfimprove} showed that a language model can improve its reasoning by fine-tuning on its own high-consensus answers, without ground-truth labels. Self-training of this kind carries a well-known risk, however. Pseudo-labels that are confidently wrong are reinforced in each round, so errors can compound rather than wash out \citep{arazo2020confirmation}.
+A natural source of such a signal is the model's own agreement with itself: when a model is sampled several times on the same input, agreement among its answers tends to indicate that the answer is correct \citep{wang2023selfconsistency}. \citet{huang2023selfimprove} showed that a language model can improve its reasoning by fine-tuning on its own high-consensus answers, without ground-truth labels. Self-training of this kind carries a well-known risk, however. Pseudo-labels that are confidently wrong are reinforced in each round, so errors can compound rather than wash out \citep{arazo2020confirmation}.
 
-In this project, we ask whether self-consistency can serve as a reliable unsupervised post-training signal for a vision-language model (VLM) on visual question answering (VQA):
+In this project, we ask whether this kind of signal can drive unsupervised post-training of a small vision-language model (VLM) on visual question answering (VQA):
 \begin{quote}
-\emph{Can we improve a VLM's VQA accuracy by post-training it on its own high-consensus outputs, without any ground-truth answers?}
+\emph{Can we improve a VLM's VQA accuracy by post-training it on its own confident outputs, without any ground-truth answers?}
 \end{quote}
-We study this question with SmolVLM-500M-Instruct \citep{marafioti2025smolvlm} on the image-based questions of ScienceQA \citep{lu2022scienceqa}. Because ScienceQA is multiple choice, consistency can be measured in two ways: by sampling $k$ answers and counting how often the most common one appears, or by reading the model's probability over the answer options from a single forward pass. Our main experiments use the single-pass probability, which is about $k$ times cheaper. We filter pseudo-labels on the training split by this confidence, fine-tune with LoRA \citep{hu2022lora}, and evaluate on the held-out test split. Ground-truth labels are used only for evaluation, for selecting the filtering threshold on the validation split, and for an oracle comparison, never as a training signal for our method.
+We study this question with SmolVLM-500M-Instruct \citep{marafioti2025smolvlm} on the image questions of ScienceQA \citep{lu2022scienceqa}. Because ScienceQA is multiple choice and we prefill the response so that the answer is a single token, we measure confidence from a single forward pass, as the model's probability over the option letters. Sampling $k$ answers and taking a majority vote would estimate the same quantity with added sampling noise (\cref{sec:sampling}), so the single-pass confidence is the cheaper and less noisy form of the self-consistency signal in this setting. We filter pseudo-labels on the training split by this confidence, fine-tune with LoRA \citep{hu2022lora}, and evaluate on the full held-out test split. Ground-truth labels are used only for evaluation, for selecting the threshold on the validation split, for diagnostics, and for an oracle comparison, never as a training signal for our method.
 
 Our contributions are:
 \begin{enumerate}[itemsep=1pt,topsep=2pt]
-  \item A single-forward-pass consistency signal for multiple-choice VQA, the softmax over answer options, together with a characterization of how well it separates correct from incorrect pseudo-labels.
-  \item A practical finding about reading option probabilities from an instruction-tuned VLM. The position at which the probabilities are read changes the result substantially, and we document how to read them correctly.
-  \item A controlled comparison of fine-tuning on filtered pseudo-labels, on unfiltered pseudo-labels ($\tau = 0$), and on ground-truth labels for the same questions (oracle).
-  \item Evidence for the mechanism of error propagation: self-training inflates the model's confidence on its own errors, which would let more wrong pseudo-labels pass the filter in a later round.
+  \item A single-pass confidence for multiple-choice VQA, with a practical fix for reading it from an instruction-tuned VLM and a characterization of how well it separates correct from incorrect pseudo-labels.
+  \item A controlled comparison, over three seeds and five thresholds, of fine-tuning on filtered pseudo-labels, on unfiltered pseudo-labels, and on gold labels for the same questions (oracle).
+  \item A diagnosis of why self-training fails here: confident pseudo-labels inherit and amplify the model's bias against option A, which also accounts for most of the oracle's gain.
+  \item A direct measurement of error propagation in a second round: the self-trained model's inflated confidence lets 83\% more wrong labels pass the same filter, and the round-2 model is less accurate.
 \end{enumerate}
-On a 500-question test subset, fine-tuning on confidence-filtered pseudo-labels leaves accuracy unchanged (64.8\%) and unfiltered pseudo-labels give 65.8\%, neither significantly different from the base model, while fine-tuning on ground-truth labels for the same questions raises accuracy to 77.2\%. The bottleneck is therefore the information in the pseudo-labels, not the fine-tuning procedure.
+On the full test split, confidence-filtered pseudo-labels give 65.6 $\pm$ 0.4\% and unfiltered pseudo-labels give 65.7 $\pm$ 0.2\%, neither significantly different from the base model's 65.8\%, while gold labels for the same questions give 77.1\%. The bottleneck is therefore the information in the pseudo-labels, not the fine-tuning procedure.
 
 \section{Related Work}
 
 \subsection{Post-Training of Foundation Models}
 Instruction tuning fine-tunes a pre-trained model on a collection of tasks phrased as natural-language instructions, which substantially improves zero-shot performance on unseen tasks \citep{wei2022flan}. Reinforcement learning from human feedback further aligns models with human preferences \citep{ouyang2022instructgpt}, and its statistical foundations have been analyzed for pairwise and $k$-wise comparisons \citep{zhu2023principled}. \citet{chu2025sft} compare supervised fine-tuning and reinforcement learning as post-training methods, and find that supervised fine-tuning tends to memorize the training data while reinforcement learning generalizes better to out-of-distribution variants. Our method is a form of supervised fine-tuning, on labels the model generates itself. Parameter-efficient methods such as LoRA \citep{hu2022lora} make post-training feasible on modest hardware by updating only low-rank adapter matrices. All of these approaches rely on labels, demonstrations, or preferences provided by humans.
 
-\subsection{Unsupervised Post-Training}
-A growing line of work removes the need for human labels by letting the model generate its own training signal. \citet{huang2023selfimprove} sample multiple reasoning paths for unlabeled questions, keep the high-confidence answers selected by majority vote, and fine-tune the model on them, improving reasoning benchmarks without ground truth. STaR \citep{zelikman2022star} bootstraps reasoning by fine-tuning on the model's own rationales, but filters them using ground-truth answers. Test-time reinforcement learning \citep{zuo2025ttrl} uses majority voting over sampled outputs as a reward for reinforcement learning directly on unlabeled test data. Our work follows the label-free setting of Huang et al., but applies it to a small VLM on multimodal multiple-choice questions, and measures consistency with the model's probability over the answer options from a single forward pass rather than with repeated sampling.
+\subsection{Unsupervised Post-Training and Adaptation}
+A growing line of work removes the need for human labels by letting the model generate its own training signal. \citet{huang2023selfimprove} sample multiple reasoning paths for unlabeled questions, keep the high-confidence answers selected by majority vote, and fine-tune the model on them, improving reasoning benchmarks without ground truth. STaR \citep{zelikman2022star} bootstraps reasoning by fine-tuning on the model's own rationales, but filters them using ground-truth answers. Test-time reinforcement learning \citep{zuo2025ttrl} uses majority voting over sampled outputs as a reward for reinforcement learning directly on unlabeled test data. For VLMs, test-time prompt tuning \citep[TPT;][]{shu2022tpt} adapts to each test sample without labels by tuning a text prompt to minimize the entropy of the prediction averaged over augmented views, keeping only the most confident views. TPT shares our reliance on the model's own confident predictions, but it adapts to one test sample at a time and changes only the prompt. We instead fine-tune the weights once, on hard pseudo-labels from the training split, and evaluate the adapted model on a separate test split. Our work follows the label-free setting of Huang et al., but applies it to a small VLM on multimodal multiple-choice questions.
 
-\subsection{Self-Consistency and Pseudo-Labeling}
-Self-consistency decoding samples diverse reasoning paths and selects the most frequent final answer, which improves accuracy over greedy decoding \citep{wang2023selfconsistency}. Agreement among samples, or more generally the model's confidence, is informative about correctness only to the extent that the model is calibrated \citep{guo2017calibration}, and larger language models tend to be well calibrated on multiple-choice questions when the options are presented in a suitable format \citep{kadavath2022know}. Whether this holds for a model as small as ours is an empirical question that our pseudo-label quality analysis addresses. Using a model's own confident predictions as training targets is the classic pseudo-labeling approach of semi-supervised learning \citep{lee2013pseudo}. Later methods filter pseudo-labels by a confidence threshold \citep{sohn2020fixmatch} or iterate teacher--student self-training \citep{xie2020noisystudent}. \citet{arazo2020confirmation} show that naive pseudo-labeling suffers from confirmation bias, where the model overfits to its own incorrect predictions. This is the error-propagation risk that our multi-round study is designed to measure.
+\subsection{Confidence and Pseudo-Labeling}
+Self-consistency decoding samples diverse reasoning paths and selects the most frequent final answer, which improves accuracy over greedy decoding \citep{wang2023selfconsistency}. Agreement among samples, or more generally the model's confidence, is informative about correctness only to the extent that the model is calibrated \citep{guo2017calibration}, and larger language models tend to be well calibrated on multiple-choice questions when the options are presented in a suitable format \citep{kadavath2022know}. Whether this holds for a model as small as ours is an empirical question that our pseudo-label quality analysis addresses. Using a model's own confident predictions as training targets is the classic pseudo-labeling approach of semi-supervised learning \citep{lee2013pseudo}. Later methods filter pseudo-labels by a confidence threshold \citep{sohn2020fixmatch} or iterate teacher--student self-training \citep{xie2020noisystudent}. \citet{arazo2020confirmation} show that naive pseudo-labeling suffers from confirmation bias, where the model overfits to its own incorrect predictions. Our second round of self-training measures this risk directly (\cref{sec:round2}).
 
 \subsection{Visual Question Answering}
-VQA asks a model to answer a natural-language question about an image \citep{antol2015vqa}. VQAv2 \citep{goyal2017vqav2} rebalances the original dataset so that models cannot rely on language priors alone. ScienceQA \citep{lu2022scienceqa} contains multiple-choice science questions from elementary and high school curricula, many with an image context. Modern VLMs connect a pre-trained vision encoder to a language model and are trained with visual instruction tuning \citep{liu2023llava, liu2024llava15}. SmolVLM \citep{marafioti2025smolvlm} is a family of small, efficient VLMs designed for constrained hardware, which makes it a practical choice for repeated rounds of post-training. For multiple-choice evaluation, \citet{robinson2023mcqa} show that presenting the options together and scoring only the answer letter works well for models that reliably associate answers with their option letters, but \citet{zheng2024selectionbias} find that models are biased toward particular option letters. Both points matter when option probabilities are used as a consistency signal.
+VQA asks a model to answer a natural-language question about an image \citep{antol2015vqa}. ScienceQA \citep{lu2022scienceqa} contains multiple-choice science questions from elementary and high school curricula, many with an image context. Modern VLMs connect a pre-trained vision encoder to a language model and are trained with visual instruction tuning \citep{liu2023llava, liu2024llava15}. SmolVLM \citep{marafioti2025smolvlm} is a family of small, efficient VLMs designed for constrained hardware, which makes it a practical choice for repeated rounds of post-training. For multiple-choice evaluation, \citet{robinson2023mcqa} show that presenting the options together and scoring only the answer letter works well for models that reliably associate answers with their option letters, but \citet{zheng2024selectionbias} find that models are biased toward particular option letters. Both points matter when option probabilities are used as a training signal, and the second turns out to be central to our results.
 
 \section{Data}
 
 \subsection{ScienceQA}
-Our main experiments use ScienceQA \citep{lu2022scienceqa}, a benchmark of multiple-choice science questions collected from elementary and high school curricula (grades 1--12). The questions cover natural science, social science, and language science. Each question has two to five answer options and exactly one correct answer. About half of the questions include an image, such as a map, a diagram, or a photograph. Many questions also include a short text context (the \texttt{hint} field). The dataset additionally provides a lecture and a worked solution for each question.
+Our experiments use ScienceQA \citep{lu2022scienceqa}, a benchmark of multiple-choice science questions collected from elementary and high school curricula (grades 1--12). The questions cover natural science, social science, and language science. Each question has two to five answer options and exactly one correct answer. About half of the questions include an image, such as a map, a diagram, or a photograph. Many questions also include a short text context (the \texttt{hint} field). The dataset additionally provides a lecture and a worked solution for each question.
 
-Since our goal is to study a vision-language model, the main experiments use only the questions that include an image, via the \texttt{lmms-lab/ScienceQA-IMG} release on Hugging Face. The text-only questions, available in the full \texttt{derek-thomas/ScienceQA} release, are held out for a secondary analysis. Table~\ref{tab:counts} reports the split sizes.
-
-\begin{table}[t]
-\centering
-\small
-\begin{tabular}{lrrr}
-\toprule
-Split & Image (main) & Text-only & Total \\
-\midrule
-Train & 6,218 & 6,508 & 12,726 \\
-Validation & 2,097 & 2,144 & 4,241 \\
-Test & 2,017 & 2,224 & 4,241 \\
-\bottomrule
-\end{tabular}
-\caption{ScienceQA split sizes. The image column is \texttt{lmms-lab/ScienceQA-IMG}; the total column is \texttt{derek-thomas/ScienceQA}.}
-\label{tab:counts}
-\end{table}
-
-We verified that the two releases are consistent. Comparing the question, options, answer, and hint of every row, the image questions in \texttt{derek-thomas/ScienceQA} match \texttt{lmms-lab/ScienceQA-IMG} exactly and in the same order, in all three splits. Switching between the two releases therefore does not change the image experiments.
-
-\subsection{VQAv2 (Stretch Goal)}
-VQAv2 \citep{goyal2017vqav2} is a larger, open-ended VQA benchmark. Because its answers are free-form, measuring agreement between samples would require answer normalization (for example, treating ``2'' and ``two'' as the same answer). We therefore treat VQAv2 as a stretch goal for testing generalization, and focus on ScienceQA.
+Since our goal is to study a vision-language model, we use only the questions that include an image, via the \texttt{lmms-lab/ScienceQA-IMG} release on Hugging Face: 6,218 of the 12,726 training questions, 2,097 of the 4,241 validation questions, and 2,017 of the 4,241 test questions. Comparing the question, options, answer, and hint of every row, these match the image questions of the full \texttt{derek-thomas/ScienceQA} release exactly and in the same order, in all three splits.
 
 \subsection{Dataset Splits and Preprocessing}
 We use the official splits with distinct roles:
 \begin{itemize}[itemsep=1pt,topsep=2pt]
   \item \textbf{Train (6,218 questions):} the model generates pseudo-labels on these questions, and the filtered pseudo-labels are used for fine-tuning. Ground-truth answers are used only for the oracle comparison and for measuring pseudo-label quality as a diagnostic.
   \item \textbf{Validation (2,097 questions):} used to select the filtering threshold $\tau$ from the relationship between confidence and pseudo-label accuracy.
-  \item \textbf{Test (2,017 questions):} held out for evaluation. Results in this draft use a fixed random subset of 500 test questions (seed 0), so that all methods are compared on the same questions; the final report will use the full test split.
+  \item \textbf{Test (2,017 questions):} held out for evaluation. All reported test results use the full split.
 \end{itemize}
 
 Each question is formatted as a single user turn in the model's chat template, consisting of the image followed by the question and the lettered options:
@@ -124,178 +103,199 @@ B. \{option 2\}\\
 \ldots\\
 Answer with a single letter (A, B, \ldots).
 \end{quote}
-Images are converted to RGB and passed to the SmolVLM processor. The \texttt{lecture} and \texttt{solution} fields are never included in the input, since they reveal the answer. The \texttt{hint} field is non-empty for 63\% of image questions (3,944 of 6,218 in train, 1,331 of 2,097 in validation, and 1,257 of 2,017 in test). It does not reveal the answer, but our prompts do not include it, so all reported numbers are without the hint. Adding it as context could raise accuracy and is a natural follow-up experiment.
+Images are converted to RGB and passed to the SmolVLM processor. The \texttt{lecture} and \texttt{solution} fields are never included in the input, since they reveal the answer. The \texttt{hint} field is non-empty for 63\% of image questions (3,944 of 6,218 in train, 1,331 of 2,097 in validation, and 1,257 of 2,017 in test). It does not reveal the answer, but our main prompts do not include it; \cref{sec:baselines} reports an ablation that adds it.
 
-In the 500-question evaluation subset, 179 questions have two options, 133 have three, 176 have four, and 12 have five. Guessing uniformly at random would therefore give an expected accuracy of 36.0\% on this subset. The answers are also unevenly distributed across letters (A: 182, B: 186, C: 87, D: 43, E: 2), so always answering ``B'' would score 37.2\%.
+In the test split, 677 questions have two options, 532 have three, 770 have four, and 38 have five, so guessing uniformly at random gives an expected accuracy of 35.5\%. The correct answers are unevenly distributed across letters (A: 35.3\%, B: 36.0\%, C: 18.6\%, D: 9.7\%, E: 0.4\%), so always answering ``A'' scores 35.3\% and always answering ``B'' scores 36.0\%.
 
 \section{Methods}
 
 \subsection{SmolVLM-500M-Instruct}
-We use SmolVLM-500M-Instruct \citep{marafioti2025smolvlm}, an instruction-tuned VLM with about 507M parameters. It combines a SigLIP-based vision encoder \citep{zhai2023siglip} with a small SmolLM2 language model. Image features are projected into the language model's embedding space, so the image enters the model as a sequence of special tokens placed before the question text. By default, the processor also splits each image into multiple $512 \times 512$ crops, which yields about 1,000 image tokens per question. We disable this splitting, so each image is encoded as a single view of about 64 tokens. On the 500-question subset, this leaves the corrected softmax accuracy unchanged (64.8\% with and without splitting) and makes each forward pass about $10\times$ faster. The model's small size allows inference and LoRA fine-tuning on a single consumer-grade GPU, or even a laptop, which matters because our method requires many forward passes over the training set and repeated fine-tuning rounds.
+We use SmolVLM-500M-Instruct \citep{marafioti2025smolvlm}, an instruction-tuned VLM with about 507M parameters. It combines a SigLIP-based vision encoder \citep{zhai2023siglip} with a small SmolLM2 language model. Image features are projected into the language model's embedding space, so the image enters the model as a sequence of special tokens placed before the question text. By default, the processor also splits each image into multiple $512 \times 512$ crops, which yields about 1,000 image tokens per question. We disable this splitting, so each image is encoded as a single view of about 64 tokens. On a 500-question test subset used to develop the method, this leaves accuracy unchanged at 64.8\%: the two settings give different answers on 71 questions, of which 29 are right only with splitting, 29 are right only without it, and 13 are wrong in both. Disabling splitting makes each forward pass about $10\times$ faster. The model's small size allows inference and LoRA fine-tuning on a laptop, which matters because our method requires many forward passes over the training set and repeated fine-tuning.
 
 Given an input $x$ (an image and a question with $n$ options), the model defines a distribution over the next token $t$ in its vocabulary $\mathcal{V}$:
 \begin{equation}
 p_\theta(t \mid x) = \frac{\exp(z_t)}{\sum_{t' \in \mathcal{V}} \exp(z_{t'})},
 \end{equation}
-where $z_t$ are the logits of the final position. All of our consistency signals are derived from this distribution.
+where $z_t$ are the logits of the final position. Our confidence signal is derived from this distribution.
 
-\subsection{Self-Consistency Sampling}
-The classic consistency signal draws $k$ independent responses with temperature $T > 0$ (our planned setting is $k = 8$, $T = 0.7$, top-$p = 0.95$), parses each into an option letter $a_j$ by taking the last standalone valid letter in the response, and uses the most frequent answer as the pseudo-label, with its frequency as the score:
-\begin{align}
-\hat{y}_{\text{mode}}(x) &= \arg\max_{a} \sum_{j=1}^{k} \mathbf{1}[a_j = a], \\
-f(x) &= \frac{1}{k} \max_{a} \sum_{j=1}^{k} \mathbf{1}[a_j = a].
-\end{align}
-The sampled-mode runs are not finished, so all experiments in this draft use the single-pass softmax confidence described below. The comparison between the two signals is left for the final report.
+\subsection{Option Probabilities from a Single Forward Pass}
+Because each ScienceQA answer is a single option letter, the model's confidence can be read directly from one forward pass.
 
-\subsection{Consistency Filter}
-Given a consistency score $s(x) \in [0, 1]$, either the mode frequency $f(x)$ or the softmax confidence $c(x)$ defined below (used in all experiments here), we keep a training question if $s(x) \geq \tau$ and use its pseudo-label $\hat{y}(x)$ as the training target:
-\begin{equation}
-\mathcal{D}_\tau = \{(x, \hat{y}(x)) : x \in \mathcal{D}_{\text{train}},\ s(x) \geq \tau\}.
-\end{equation}
-Raising $\tau$ trades quantity for quality: fewer questions are kept, but their pseudo-labels should be more often correct. With $\tau = 0$, all training questions are kept, which gives the no-filtering baseline. The oracle baseline keeps the same questions as $\mathcal{D}_\tau$ but replaces each pseudo-label with the ground-truth answer. Comparing the three isolates the contribution of the filter: the gap between $\mathcal{D}_\tau$ and $\tau = 0$ measures the value of filtering, and the gap between $\mathcal{D}_\tau$ and the oracle measures the cost of incorrect pseudo-labels. We select $\tau$ on the validation split using the relationship between consistency and accuracy. Considering $\tau \in \{0, 0.5, 0.7, 0.8, 0.9, 0.95, 0.99\}$ with the softmax confidence, we choose $\tau = 0.9$: on the validation split it keeps 64.6\% of questions and raises pseudo-label accuracy from 64.2\% to 74.3\%. On the training split, it keeps 3,985 of 6,218 questions, with 78.0\% pseudo-label accuracy (Table~\ref{tab:tau}).
+\textbf{Read position.} The probabilities must be read at the position where the model actually emits the answer letter. Our first implementation read the distribution at the end of the prompt, immediately after the chat template's assistant marker. At that position, however, the instruction-tuned model usually begins its response with the word ``Answer'' rather than with a letter: in greedy decoding, 390 of 500 responses started with ``Answer:''. On the first 50 questions of the development subset, the most likely next token at that position was `` Answer'' on 48, and the option letters together held only 7.0\% of the probability on average (median 1.3\%), so the option probabilities were renormalized from a small remainder of the distribution. We therefore prefill `` Answer:'' at the start of the assistant turn and read the distribution at the next position. The option letters then hold essentially all of the probability (mean 0.99999, minimum 0.9996 on the full test split), and on the development subset the predicted letter agrees with greedy decoding on 482 of 500 questions (96.4\%), compared with 373 of 500 (74.6\%) at the original position.
 
-\begin{table}[t]
-\centering
-\small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{rrrrr}
-\toprule
-& \multicolumn{2}{c}{Validation} & \multicolumn{2}{c}{Train} \\
-\cmidrule(lr){2-3} \cmidrule(lr){4-5}
-$\tau$ & Kept & Label acc. & Kept & Label acc. \\
-\midrule
-0 & 2,097 & 64.2\% & 6,218 & 67.0\% \\
-0.5 & 1,993 & 66.0\% & 5,972 & 68.5\% \\
-0.7 & 1,703 & 69.9\% & 5,068 & 72.6\% \\
-0.8 & 1,554 & 71.7\% & 4,565 & 75.2\% \\
-0.9 & 1,354 & 74.3\% & 3,985 & 78.0\% \\
-0.95 & 1,217 & 75.8\% & 3,555 & 80.7\% \\
-0.99 & 933 & 81.2\% & 2,794 & 84.7\% \\
-\bottomrule
-\end{tabular}
-\caption{Pseudo-label quality of the base model as a function of the softmax-confidence threshold $\tau$. Accuracy is measured against ground-truth labels, as a diagnostic only.}
-\label{tab:tau}
-\end{table}
-
-\subsection{Softmax-over-Options Variant}
-Because each ScienceQA answer is a single option letter, the model's confidence can be read directly from one forward pass instead of being estimated by sampling. This is about $k$ times cheaper and gives a continuous score rather than a count. In expectation, the two signals measure the same thing: if each response were exactly one letter drawn from the option distribution, the mode frequency $f(x)$ would be a noisy estimate of the largest option probability. In practice they can differ, because sampled responses are free text that must be parsed, and because sampling at temperature $T$ reshapes the distribution: with $T < 1$, the distribution becomes sharper, so $f(x)$ tends to overstate the model's confidence relative to the softmax.
-
-\subsubsection{Read Position}
-The probabilities must be read at the position where the model actually emits the answer letter. Our first implementation read the distribution at the end of the prompt, immediately after the chat template's assistant marker. At that position, however, the instruction-tuned model usually begins its response with the word ``Answer'' rather than with a letter: in greedy decoding, 390 of 500 responses started with ``Answer:''.
-
-We checked this directly on the first 50 questions of the evaluation subset. With the original prompt, the most likely next token at the read position was `` Answer'' on 48 of 50 questions. The option letters together held only 7.0\% of the probability on average (median 1.3\%), so the reported option probabilities were renormalized from a small remainder of the distribution. We therefore prefill `` Answer:'' at the start of the assistant turn and read the distribution at the next position. On the full 500-question subset, the option letters then held essentially all of the probability (mean 0.9996), and the predicted letter agreed with greedy decoding on 482 of 500 questions (96.4\%), compared with 373 of 500 (74.6\%) for the original read position. The corrected softmax reaches 64.8\% accuracy, identical to greedy decoding, so the earlier figure of 67.0\%, measured at the original position, was withdrawn.
-
-\subsubsection{Probability Normalization}
-Let $\ell_1, \ldots, \ell_n$ be the token ids of the option letters for a question with $n$ options. The letters follow a space in the response, so we use the tokens for `` A'', `` B'', and so on, each of which is a single token in the SmolVLM tokenizer. At the read position, we compute both the probability mass on the options and the probabilities renormalized over them:
+\textbf{Normalization.} Let $\ell_1, \ldots, \ell_n$ be the token ids of the option letters. The letters follow a space in the response, so we use the tokens for `` A'', `` B'', and so on, each of which is a single token in the SmolVLM tokenizer. At the read position, we compute the probability mass on the options and the probabilities renormalized over them:
 \begin{align}
 m(x) &= \sum_{i=1}^{n} p_\theta(\ell_i \mid x), \\
 \tilde{p}_i(x) &= \frac{p_\theta(\ell_i \mid x)}{m(x)} = \frac{\exp(z_{\ell_i})}{\sum_{j=1}^{n} \exp(z_{\ell_j})}.
 \end{align}
-The softmax pseudo-label and confidence are
+The pseudo-label and confidence are
 \begin{equation}
-\hat{y}_{\text{soft}}(x) = \arg\max_i \tilde{p}_i(x), \qquad c(x) = \max_i \tilde{p}_i(x).
+\hat{y}(x) = \arg\max_i \tilde{p}_i(x), \qquad c(x) = \max_i \tilde{p}_i(x).
 \end{equation}
-The renormalized probabilities $\tilde{p}_i(x)$ are meaningful only when the option mass $m(x)$ is close to one. We therefore record $m(x)$ for every question and use it to check the read position. Because models can prefer particular letters regardless of content \citep{zheng2024selectionbias}, a high $c(x)$ does not by itself guarantee a correct answer. We therefore assess the relationship between $c(x)$ and accuracy on the validation split before choosing $\tau$. As Table~\ref{tab:tau} shows, pseudo-label accuracy rises steadily with $c(x)$, so the confidence is informative even though it is not calibrated: questions with $c(x) \geq 0.99$ are correct only 81.2\% of the time on validation.
+The renormalized probabilities are meaningful only when $m(x)$ is close to one, so we record $m(x)$ for every question to check the read position.
+
+\subsection{Relation to Sampled Self-Consistency}
+\label{sec:sampling}
+The classic self-consistency signal draws $k$ responses at temperature $T > 0$, parses each into an option letter $a_j$, and uses the most frequent answer as the pseudo-label, with its frequency as the score:
+\begin{equation}
+f(x) = \frac{1}{k} \max_{a} \sum_{j=1}^{k} \mathbf{1}[a_j = a].
+\end{equation}
+With the `` Answer:'' prefill, the response begins with the answer letter, and the option letters hold essentially all of the next-token probability. Sampling at $T = 1$ therefore draws each $a_j$ independently from $\tilde{p}(x)$. As $k$ grows, the most frequent answer converges to $\hat{y}(x)$ and $f(x)$ converges to $c(x)$; for finite $k$, $f(x)$ is a noisy estimate with standard error of about $\sqrt{c(x)(1-c(x))/k}$, and at $k = 8$ it can take only nine values. A temperature $T \neq 1$ replaces $\tilde{p}$ with $\tilde{p}^{1/T}$, renormalized, which leaves the most likely answer unchanged and, for $T < 1$, sharpens the distribution, so a given threshold keeps more questions. Thresholding $f(x)$ thus selects, up to sampling noise and a change in the effective threshold, the same pseudo-labels as thresholding $c(x)$. We therefore use $c(x)$ as the noise-free form of the signal and do not run the sampled version. The argument does not cover free-form responses with reasoning before the answer, as in chain-of-thought self-consistency \citep{wang2023selfconsistency, huang2023selfimprove}: there, votes aggregate over different reasoning paths, and the single-pass probability is not their limit. We return to this setting in \cref{sec:prior}.
+
+\subsection{Confidence Filter}
+Given the confidence $c(x)$, we keep a training question if $c(x) \geq \tau$ and use its pseudo-label as the training target:
+\begin{equation}
+\mathcal{D}_\tau = \{(x, \hat{y}(x)) : x \in \mathcal{D}_{\text{train}},\ c(x) \geq \tau\}.
+\end{equation}
+Raising $\tau$ trades quantity for quality: fewer questions are kept, but their pseudo-labels should be more often correct. With $\tau = 0$, all training questions are kept, which gives the no-filtering baseline. The oracle baseline keeps the same questions as $\mathcal{D}_\tau$ but replaces each pseudo-label with the ground-truth answer. Comparing the three isolates the contribution of the filter: the gap between $\mathcal{D}_\tau$ and $\tau = 0$ measures the value of filtering, and the gap between $\mathcal{D}_\tau$ and the oracle measures the cost of incorrect pseudo-labels. Considering $\tau \in \{0, 0.5, 0.7, 0.8, 0.9, 0.95, 0.99\}$ on the validation split, we choose $\tau = 0.9$, which keeps 64.6\% of validation questions and raises their pseudo-label accuracy from 64.2\% to 74.3\%. On the training split, it keeps 3,985 of 6,218 questions, with 78.0\% pseudo-label accuracy (Table~\ref{tab:tau}). We also fine-tune with $\tau \in \{0.5, 0.7, 0.95\}$ to test the choice downstream.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{rrrrrrr}
+\toprule
+& \multicolumn{2}{c}{Base, validation} & \multicolumn{2}{c}{Base, train} & \multicolumn{2}{c}{Round-1, train} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7}
+$\tau$ & Kept & Acc. & Kept & Acc. & Kept & Acc. \\
+\midrule
+0 & 2,097 & 64.2\% & 6,218 & 67.0\% & 6,218 & 66.9\% \\
+0.5 & 1,993 & 66.0\% & 5,972 & 68.5\% & 6,171 & 67.1\% \\
+0.7 & 1,703 & 69.9\% & 5,068 & 72.6\% & 5,900 & 68.4\% \\
+0.8 & 1,554 & 71.7\% & 4,565 & 75.2\% & 5,699 & 69.4\% \\
+0.9 & 1,354 & 74.3\% & 3,985 & 78.0\% & 5,451 & 70.6\% \\
+0.95 & 1,217 & 75.8\% & 3,555 & 80.7\% & 5,243 & 71.7\% \\
+0.99 & 933 & 81.2\% & 2,794 & 84.7\% & 4,816 & 73.7\% \\
+\bottomrule
+\end{tabular}
+\caption{Pseudo-label quality as a function of the confidence threshold $\tau$: questions kept and the accuracy of their pseudo-labels. ``Round-1'' is the model fine-tuned on the base model's $\tau = 0.9$ pseudo-labels, relabeling the training split (\cref{sec:round2}). Accuracy is measured against ground truth, as a diagnostic only.}
+\label{tab:tau}
+\end{table}
 
 \subsection{LoRA Fine-Tuning}
-We fine-tune the model on $\mathcal{D}_\tau$ with LoRA \citep{hu2022lora}, which freezes the pre-trained weights and learns low-rank updates to selected weight matrices. Each training example uses the same input as in evaluation, including the `` Answer:'' prefill, followed by the target `` $\hat{y}$'' and the end-of-turn token. The loss is computed only on these two target tokens, so the model is trained to produce the label rather than to reproduce the prompt. We add LoRA adapters to the query, key, value, and output projections and to the MLP projections of every language-model layer, and keep the vision encoder frozen, which gives 4.3M trainable parameters (0.85\% of the model). We use rank $r = 8$, scaling $\alpha = 16$, dropout 0.05, and AdamW with learning rate $2 \times 10^{-4}$, decayed linearly to zero, and gradient clipping at 1.0. Each example is processed individually, with gradients accumulated over 8 examples for an effective batch size of 8, for one epoch. Training runs in bfloat16 on an Apple M-series laptop (MPS backend), with image splitting disabled as above, and takes about 30 minutes for the 3,985-question filtered set.
+We fine-tune the model on $\mathcal{D}_\tau$ with LoRA \citep{hu2022lora}, which freezes the pre-trained weights and learns low-rank updates to selected weight matrices. Each training example uses the same input as in evaluation, including the `` Answer:'' prefill, followed by the target `` $\hat{y}$'' and the end-of-turn token. The loss is computed only on these two target tokens. We add LoRA adapters to the query, key, value, and output projections and to the MLP projections of every language-model layer, and keep the vision encoder frozen, which gives 4.3M trainable parameters (0.85\% of the model). We use rank $r = 8$, scaling $\alpha = 16$, dropout 0.05, AdamW with learning rate $2 \times 10^{-4}$ decayed linearly to zero, and gradient clipping at 1.0, with an effective batch size of 8 for one epoch. Training runs in bfloat16 on an Apple M-series laptop (MPS backend) and takes about 30 minutes for the 3,985-question filtered set. Each setting is trained with seed 0; the filtered ($\tau = 0.9$) and unfiltered ($\tau = 0$) settings are repeated with seeds 1 and 2, which change the data order and the LoRA initialization but not the training set. After fine-tuning, we evaluate each adapter on the test split with the same corrected softmax.
 
-After fine-tuning, we evaluate each adapter on the test questions with the corrected softmax, which agrees with greedy decoding on 96\% of questions for the base model.
+\textbf{Second round.} To measure error propagation directly, we use the round-1 filtered model ($\tau = 0.9$, seed 0) to relabel all 6,218 training questions, apply the same threshold $\tau = 0.9$ to its confidence, and train a new LoRA adapter from the base model on the resulting 5,451 pseudo-labels with the same hyperparameters.
 
 \section{Experiments}
 
 \subsection{Compared Models}
-We compare four models on the same 500 test questions:
-\begin{itemize}[itemsep=1pt,topsep=2pt]
-  \item \textbf{Base:} zero-shot SmolVLM-500M-Instruct, evaluated with greedy decoding and with the corrected softmax.
-  \item \textbf{Filtered ($\tau = 0.9$):} LoRA on the 3,985 training questions with $c(x) \geq 0.9$, labeled with the model's own predictions.
-  \item \textbf{No filter ($\tau = 0$):} LoRA on all 6,218 training questions, labeled with the model's own predictions.
-  \item \textbf{Oracle:} LoRA on the same 3,985 questions as the filtered run, labeled with the ground truth.
-\end{itemize}
-All three fine-tuned models use the same hyperparameters, seed, and number of epochs, so the only differences are which questions are used and which labels they carry.
+We compare the following models on the 2,017 test questions: the zero-shot \textbf{base} model; \textbf{filtered} ($\tau = 0.9$), LoRA on the 3,985 training questions with $c(x) \geq 0.9$, labeled with the model's own predictions; \textbf{no filter} ($\tau = 0$), LoRA on all 6,218 training questions with the model's own predictions; a \textbf{threshold sweep} of the filtered setting with $\tau \in \{0.5, 0.7, 0.95\}$; \textbf{round 2}, LoRA on the 5,451 pseudo-labels of the round-1 model that pass $\tau = 0.9$; and the \textbf{oracle}, LoRA on the same 3,985 questions as the filtered run, labeled with the ground truth. The filtered and no-filter settings are run with three seeds. All fine-tuned models use the same hyperparameters and number of epochs, so the only differences are which questions are used and which labels they carry. We also evaluate the base and filtered models with the \texttt{hint} field added to the prompt as context.
 
 \subsection{Metrics}
-We report accuracy on the test subset. Because all models answer the same questions, we compare each fine-tuned model to the base model with an exact McNemar test on the paired predictions \citep{dietterich1998tests}, and report how many questions flip from wrong to right (fixed) and from right to wrong (broken). To measure how fine-tuning changes the model's beliefs, we also report the mean confidence $c(x)$, the mean confidence on the questions the model answers incorrectly, and the number of questions with $c(x) \geq 0.99$.
-
-\subsection{Ablations in This Draft}
-Besides the filtering comparison, we ran three design checks that the main experiments depend on: the read position of the option probabilities (\cref{sec:read-position-results}), image splitting on versus off (64.8\% accuracy in both settings, with the two settings disagreeing on 71 questions, 29 corrected in each direction), and the threshold $\tau$ (\cref{fig:tau}). Ablations over $k$, $T$, the LoRA rank, and the number of epochs, and a second round of self-training, are planned for the final report.
+We report test accuracy. Because all models answer the same questions, we compare each fine-tuned model to the base model with an exact McNemar test on the paired predictions \citep{dietterich1998tests}, and report how many questions flip from wrong to right (fixed) and from right to wrong (broken). To measure how fine-tuning changes the model's beliefs, we also report the mean confidence $c(x)$ on the questions the model answers incorrectly, the number of questions with $c(x) \geq 0.99$, and the expected calibration error (ECE) with 10 equal-width bins \citep{guo2017calibration}. Accuracies on different splits are compared with a two-proportion $z$-test.
 
 \section{Results and Discussion}
 
-\subsection{Baselines and Read Position}
-\label{sec:read-position-results}
-The base model reaches 64.8\% (324/500) with greedy decoding, well above uniform random guessing (36.0\%) and always answering ``B'' (37.2\%). The corrected softmax reaches the same 64.8\% and agrees with greedy decoding on 482 of 500 questions; on the 18 disagreements, each method is right on 8 (McNemar $p = 1$). The earlier softmax result of 67.0\% and its 25\% disagreement with greedy decoding were therefore an artifact of the read position, not evidence that the two methods capture different information. For context, \citet{lu2022scienceqa} report 75.17\% for few-shot chain-of-thought prompting with GPT-3 on the full ScienceQA test set, which includes the text-only questions, so the numbers are not directly comparable but show the gap between a 500M-parameter model and much larger ones.
+\subsection{Baselines and Comparison with Prior Results}
+\label{sec:baselines}
+The base model reaches 65.8\% (1,327/2,017) on the test split, far above random guessing (35.5\%) and always answering ``B'' (36.0\%). On the 500-question development subset, the corrected softmax matches greedy decoding (64.8\% each, McNemar $p = 1$), so the earlier softmax result of 67.0\%, read at the original position, was an artifact. Rerunning the first-draft models on the full split reproduces their predictions on these 500 questions exactly.
+
+For reference on the same 2,017 image questions, \citet{lu2022scienceqa} report 67.43\% for two-shot chain-of-thought prompting of GPT-3 with image captions, and LLaVA, fine-tuned with labels on the ScienceQA training split, reaches 88.00\% \citep{liu2023llava}. \citet{marafioti2025smolvlm} report 80.0\% for SmolVLM-500M on ScienceQA, evaluated with VLMEvalKit, about 14 points above our base model. Part of this gap comes from the hint, which our main prompts omit. Adding it as context raises the base model to 68.5\% (124 fixed, 69 broken, $p < 0.001$), and from 55.6\% to 60.0\% on the 1,257 questions that have a hint. The remaining 11 points are unexplained; they may come from VLMEvalKit's prompt template or answer extraction, which we did not replicate. The hint does not change our main comparison: the filtered model gains about as much (65.4\% to 68.2\%) and stays 0.3 points below the base model.
 
 \subsection{Pseudo-Label Quality}
-\Cref{fig:tau} and \cref{tab:tau} show the coverage--precision trade-off of the softmax confidence. Raising $\tau$ steadily increases pseudo-label accuracy, from 64.2\% with no filtering to 74.3\% at $\tau = 0.9$ and 81.2\% at $\tau = 0.99$ on validation, while the fraction of questions kept falls from 100\% to 45\%. The curves for validation and train have the same shape, which suggests that a threshold chosen on validation transfers to the training split. Even at the strictest threshold, however, about one in five kept pseudo-labels is wrong. The model is often confidently wrong, so no threshold yields a clean training set.
+\Cref{fig:tau} and \cref{tab:tau} show the coverage--precision trade-off of the confidence. Raising $\tau$ steadily increases pseudo-label accuracy, from 64.2\% with no filtering to 74.3\% at $\tau = 0.9$ and 81.2\% at $\tau = 0.99$ on validation, while the fraction of questions kept falls from 100\% to 45\%. The curves for validation and train have the same shape, so a threshold chosen on validation transfers to the training split. Even at the strictest threshold, however, about one in five kept pseudo-labels is wrong. The confidence is informative but not calibrated (ECE 0.221 on test), and the model is often confidently wrong, so no threshold yields a clean training set.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_tau.pdf}
-\caption{Pseudo-label accuracy of the base model against the fraction of questions kept, as the softmax-confidence threshold $\tau$ increases from 0 (right) to 0.99 (left). Accuracy is measured against ground truth as a diagnostic only.}
+\caption{Pseudo-label accuracy against the fraction of questions kept, as $\tau$ increases from 0 (right) to 0.99 (left). Solid lines: the base model on validation and train. Dashed line: the round-1 model relabeling the training split. Circles mark $\tau = 0.9$. Accuracy is measured against ground truth as a diagnostic only.}
 \label{fig:tau}
 \end{figure}
 
-\subsection{Post-Fine-Tuning Results}
+\subsection{Fine-Tuning Results}
+\label{sec:finetune}
 \Cref{tab:finetune} and \cref{fig:finetune} summarize the fine-tuning runs.
 
-\textbf{Against the base model.} Fine-tuning on the filtered pseudo-labels leaves test accuracy exactly unchanged at 64.8\%: 13 questions are fixed and 13 are broken. Without filtering, accuracy is 65.8\% (14 fixed, 9 broken), which is not a significant difference ($p = 0.40$). Neither form of self-training improves the model.
+\textbf{Against the base model.} Across three seeds, fine-tuning on the filtered pseudo-labels gives 65.6 $\pm$ 0.4\% and on the unfiltered pseudo-labels 65.7 $\pm$ 0.2\%, against 65.8\% for the base model. In every run the numbers of fixed and broken questions are close, and no McNemar test is significant ($p$ between 0.39 and 1.00). Different seeds of the same setting give the same answer on 96--97\% of test questions. Neither form of self-training improves the model.
 
-\textbf{Against the oracle and $\tau = 0$.} Training on the same 3,985 questions with ground-truth labels raises accuracy to 77.2\%, fixing 81 questions and breaking 19 ($p < 0.001$). The fine-tuning procedure therefore works, and the difference between the filtered and oracle runs comes entirely from the labels. Of the 3,985 filtered pseudo-labels, 876 (22.0\%) are wrong; the oracle corrects them, while the filtered run trains on them. Filtering, in turn, does not help relative to $\tau = 0$: the unfiltered run is slightly better, although the difference is within noise. The training losses explain why. On the filtered set, the average loss over the first 20 updates is only 0.0045, because the model already assigns nearly all of its probability to its own confident predictions, so there is almost nothing to learn. The unfiltered set has a higher initial loss (0.074) because it includes low-confidence questions, and the oracle set has the highest (0.40) because about a fifth of its labels disagree with the model.
+\textbf{Threshold sweep.} No threshold helps. Fine-tuning with $\tau = 0.5$, 0.7, and 0.9 gives 65.2\%, 65.4\%, and 65.4\% (seed 0), and $\tau = 0.95$ gives 63.1\%, a significant drop of 2.7 points (37 fixed, 91 broken, $p < 0.001$). More accurate pseudo-labels do not lead to a more accurate model: the strictest threshold, whose labels are the most accurate (80.7\%), is the only one that hurts. \Cref{sec:letter} explains why.
+
+\textbf{Against the oracle.} Training on the same 3,985 questions with gold labels raises accuracy to 77.1\% (353 fixed, 125 broken, $p < 0.001$). The fine-tuning procedure therefore works, and the difference between the filtered and oracle runs comes entirely from the labels: 876 of the 3,985 filtered pseudo-labels (22.0\%) are wrong. The training losses show why the correct pseudo-labels add little. Over the first 10\% of updates, the loss on the filtered set averages only 0.003--0.007 across seeds, because the model already assigns nearly all of its probability to its own confident predictions, so there is almost nothing to learn. The unfiltered set starts higher (0.08--0.09) because it includes low-confidence questions, and the oracle set starts highest (0.33) because about a fifth of its labels disagree with the model.
 
 \begin{table*}[t]
 \centering
 \small
-\begin{tabular}{lrrrrrrr}
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{lcrrrrrrrr}
 \toprule
-Model & Train Qs & Test acc. & Fixed / broken & McNemar $p$ & Mean $c(x)$ & Mean $c(x)$, wrong & \# $c(x) \geq 0.99$ \\
+Model & Seed & Train Qs & Label acc. & Test acc. & Fixed / broken & McNemar $p$ & $c(x)$ on errors & \# $c(x) \geq 0.99$ & ECE \\
 \midrule
-Base (zero-shot) & -- & 64.8\% & -- & -- & 0.872 & 0.798 & 231 \\
-Filtered, $\tau = 0.9$ & 3,985 & 64.8\% & 13 / 13 & 1.00 & 0.956 & 0.925 & 372 \\
-No filter, $\tau = 0$ & 6,218 & 65.8\% & 14 / 9 & 0.40 & 0.954 & 0.931 & 374 \\
-Oracle (gold labels) & 3,985 & \textbf{77.2\%} & 81 / 19 & $<0.001$ & 0.838 & 0.665 & 199 \\
+Base (zero-shot) & -- & -- & -- & 65.8\% & -- & -- & 0.807 & 928 & 0.221 \\
+\midrule
+Filtered, $\tau = 0.9$ & 0 & 3,985 & 78.0\% & 65.4\% & 44 / 51 & 0.54 & 0.929 & 1,565 & 0.307 \\
+ & 1 & 3,985 & 78.0\% & 65.3\% & 39 / 48 & 0.39 & 0.910 & 1,456 & 0.295 \\
+ & 2 & 3,985 & 78.0\% & 66.0\% & 50 / 45 & 0.68 & 0.927 & 1,489 & 0.295 \\
+No filter, $\tau = 0$ & 0 & 6,218 & 67.0\% & 65.7\% & 32 / 33 & 1.00 & 0.931 & 1,530 & 0.302 \\
+ & 1 & 6,218 & 67.0\% & 65.9\% & 32 / 29 & 0.80 & 0.939 & 1,549 & 0.304 \\
+ & 2 & 6,218 & 67.0\% & 65.5\% & 29 / 35 & 0.53 & 0.920 & 1,482 & 0.300 \\
+\midrule
+Filtered, $\tau = 0.5$ & 0 & 5,972 & 68.5\% & 65.2\% & 29 / 41 & 0.19 & 0.939 & 1,580 & 0.313 \\
+Filtered, $\tau = 0.7$ & 0 & 5,068 & 72.6\% & 65.4\% & 38 / 46 & 0.45 & 0.934 & 1,604 & 0.311 \\
+Filtered, $\tau = 0.95$ & 0 & 3,555 & 80.7\% & 63.1\% & 37 / 91 & $<0.001$ & 0.924 & 1,519 & 0.325 \\
+Round 2, $\tau = 0.9$ & 0 & 5,451 & 70.6\% & 64.7\% & 45 / 67 & 0.05 & 0.966 & 1,777 & 0.334 \\
+\midrule
+Oracle (gold labels) & 0 & 3,985 & 100\% & \textbf{77.1\%} & 353 / 125 & $<0.001$ & 0.646 & 764 & 0.061 \\
 \bottomrule
 \end{tabular}
-\caption{Fine-tuning results on the 500-question test subset. Fixed and broken count questions that flip from wrong to right and from right to wrong relative to the base model. Confidence is the corrected softmax confidence $c(x)$.}
+\caption{Fine-tuning results on the full test split (2,017 questions). Label acc.\ is the share of training labels that match the ground truth. Fixed and broken count questions that flip from wrong to right and from right to wrong relative to the base model, and $p$ is the exact McNemar test against the base model. $c(x)$ on errors is the mean corrected softmax confidence on the questions the model answers incorrectly; ECE uses 10 bins.}
 \label{tab:finetune}
 \end{table*}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_finetune.pdf}
-\caption{Test accuracy on the 500-question subset. The dashed line marks the base model.}
+\caption{Test accuracy on the full test split. For the two settings run with three seeds, bars show the mean and dots the individual seeds. The dashed line marks the base model.}
 \label{fig:finetune}
 \end{figure}
 
-\subsection{Confidence Inflation and Error Propagation}
-Although self-training does not change accuracy, it changes the model's confidence. After training on filtered pseudo-labels, the number of test questions with $c(x) \geq 0.99$ rises from 231 to 372, and the mean confidence on the questions the model still gets wrong rises from 0.798 to 0.925. \Cref{fig:confidence} shows this shift across the whole distribution of errors: after self-training on filtered pseudo-labels, 71\% of the remaining errors are made with confidence above 0.95, compared with 38\% for the base model. The oracle run moves in the opposite direction, lowering the confidence on its remaining errors to 0.665.
+\subsection{Confident Pseudo-Labels Amplify a Letter Bias}
+\label{sec:letter}
+The base model rarely answers ``A''. Although 35.3\% of the test answers are A, the model predicts A on only 14.9\% of questions and B on 51.8\%. Its accuracy is 36.6\% on questions whose answer is A, against 85.0\%, 76.3\%, and 83.6\% for B, C, and D (\cref{fig:letter}), so two thirds of its test errors (452 of 690) are on A questions. This is the letter bias described by \citet{zheng2024selectionbias}, and it persists when the hint is added (A predicted on 15.7\% of questions, 39.7\% accuracy on A questions).
 
-This is the mechanism behind error propagation \citep{arazo2020confirmation}. In a second round, the self-trained model would generate new pseudo-labels, and because its wrong answers are now far more confident, more of them would pass the same threshold $\tau$. Filtering by confidence would therefore become less selective with each round, even though accuracy stays flat. We plan to test this directly in the final report by measuring the pseudo-label accuracy of the self-trained model at each $\tau$, and by tracking flip rates and accuracy across rounds.
+Confidence filtering makes the bias worse in the training data. Among all training questions, the model labels 15.6\% as A, against 36.6\% in the ground truth. Among the questions kept at $\tau = 0.9$, it labels only 10.6\% as A, against 27.0\% in the ground truth for the same questions: of the 1,076 kept questions whose answer is A, only 386 are labeled A. As a result, 690 of the 876 wrong labels kept at $\tau = 0.9$ (79\%) belong to A questions. The model's most confident errors are concentrated in exactly the direction of its bias, so self-training mostly teaches it that A is unlikely. Raising the threshold strengthens this: at $\tau = 0.95$, only 8.8\% of the pseudo-labels are A, and the fine-tuned model's accuracy on A questions falls from 36.6\% to 27.8\%, a net loss of 63 questions that exceeds its total net loss of 54. This is why more accurate pseudo-labels can produce a worse model.
+
+The same bias accounts for most of the oracle's gain. Gold labels for the same 3,985 questions raise accuracy on A questions from 36.6\% to 76.0\%, a net gain of 281 questions, while accuracy on B questions falls from 85.0\% to 76.2\% (net $-64$), for a total net gain of 228. Much of what the correct labels teach is therefore to stop avoiding A, which is precisely the information that confident pseudo-labels cannot provide.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_letter.pdf}
+\caption{Test accuracy by correct answer letter (E, with 8 questions, omitted). The base and filtered models are weak mainly on questions whose answer is A; gold labels for the same training questions largely close this gap.}
+\label{fig:letter}
+\end{figure}
+
+\subsection{Confidence Inflation and a Second Round}
+\label{sec:round2}
+Although self-training does not change accuracy, it changes the model's confidence. After training on filtered pseudo-labels (seed 0), the number of test questions with $c(x) \geq 0.99$ rises from 928 to 1,565, the mean confidence on the questions the model still gets wrong rises from 0.807 to 0.929, and ECE rises from 0.221 to 0.307. \Cref{fig:confidence} shows this shift across the whole distribution of errors: 73.5\% of the filtered model's errors are made with confidence above 0.95, compared with 36.8\% for the base model. The oracle moves in the opposite direction, lowering the confidence on its errors to 0.646 and its ECE to 0.061.
+
+A second round measures what this inflation does to the next set of pseudo-labels. The round-1 model keeps 5,451 training questions at $\tau = 0.9$ instead of 3,985, with pseudo-label accuracy 70.6\% instead of 78.0\%, so the number of wrong labels that pass the filter nearly doubles, from 876 to 1,604. The same holds at every threshold (\cref{tab:tau} and the dashed line in \cref{fig:tau}): the round-1 model keeps more questions, with less accurate labels. The increase comes entirely from the 2,233 questions that the round-1 model was not trained on. On the 3,985 questions it was trained on, it reproduces its training labels on all but two (one corrected, one broken), so the wrong labels it was trained on remain. On the other 2,233, which the base model answered with only 47.4\% accuracy, it changes 355 answers, and 1,467 of these questions now pass $\tau = 0.9$ even though only 50.4\% of their labels are correct.
+
+The round-2 model reaches 64.7\%, 1.1 points below the base model (45 fixed, 67 broken, $p = 0.05$) and 0.7 points below round 1 (24 fixed, 39 broken, $p = 0.08$). Its net loss of 22 questions comes again from A questions (net $-25$). Unlike round 1, round 2 has something to learn (its loss over the first 10\% of updates is 0.070), but what it learns is largely the round-1 model's errors. Its confidence on wrong answers rises further, to 0.966, and 86.2\% of its errors are made with confidence above 0.95. This is the error propagation predicted by the confirmation-bias view of pseudo-labeling \citep{arazo2020confirmation}: filtering by confidence becomes less selective with each round, while accuracy declines.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_confidence.pdf}
-\caption{Cumulative distribution of confidence $c(x)$ on the test questions each model answers incorrectly. Curves further to the right mean more confident errors.}
+\caption{Cumulative distribution of confidence $c(x)$ on the test questions each model answers incorrectly ($n$ = number of errors). Curves further to the right mean more confident errors.}
 \label{fig:confidence}
 \end{figure}
 
 \subsection{Comparison with Prior Work}
-\citet{huang2023selfimprove} report that large language models improve by fine-tuning on their own majority-vote answers. Two differences may explain why we see no gain. First, their pseudo-labels include full chain-of-thought rationales, so training on them can teach new reasoning patterns, whereas our targets are single option letters that carry no information beyond what the model already predicts. Second, their models are orders of magnitude larger and better calibrated \citep{kadavath2022know}, while our 500M-parameter model is wrong on about 20\% of the questions it is most confident about. Our results are consistent with the confirmation-bias view of pseudo-labeling \citep{arazo2020confirmation}: without an outside signal to correct the confidently wrong labels, self-training reinforces the model's existing beliefs.
+\label{sec:prior}
+\citet{huang2023selfimprove} report that large language models improve by fine-tuning on their own majority-vote answers. Two differences may explain why we see no gain. First, their pseudo-labels include full chain-of-thought rationales, so training on them can teach new reasoning patterns, whereas our targets are single option letters that carry no information beyond what the model already predicts. Second, their models are orders of magnitude larger and better calibrated \citep{kadavath2022know}, while our 500M-parameter model is wrong on about one in five of the questions it is most confident about, and its confident errors share a systematic bias. Thresholded pseudo-labeling also works well in semi-supervised image classification \citep{sohn2020fixmatch}, but there it is combined with labeled data, which supplies the outside signal that our setting lacks. Our results are consistent with the confirmation-bias view \citep{arazo2020confirmation}: without an outside signal to correct the confidently wrong labels, self-training reinforces the model's existing beliefs, including its biases.
 
 \section{Limitations and Threats to Validity}
 \begin{itemize}[itemsep=1pt,topsep=2pt]
-  \item \textbf{Scope.} We study a single small model, a single dataset, and one round of fine-tuning with one set of hyperparameters and one seed. The conclusions may differ for larger or better-calibrated models.
-  \item \textbf{Evaluation size.} All test results use a 500-question subset, so differences of one or two points are within noise. We report paired significance tests for this reason, and will evaluate on the full test split for the final report.
-  \item \textbf{Consistency signal.} All experiments use the single-pass softmax confidence. The sampled-mode signal ($k = 8$) has not been run, so we cannot yet say whether it would select different or better pseudo-labels.
-  \item \textbf{Input choices.} The prompts omit the \texttt{hint} field, and image splitting is disabled. Splitting did not change base accuracy on the test subset, but it may interact with fine-tuning.
-  \item \textbf{Letter bias and imbalance.} The base model predicts ``B'' on 264 of 500 test questions, while only 186 answers are ``B'' \citep{zheng2024selectionbias}. Filtering by confidence may also over-represent easier question types, which can bias the fine-tuned model.
-  \item \textbf{Calibration.} The softmax confidence is informative but not calibrated (questions with $c(x) \geq 0.99$ are 81.2\% correct on validation), and we use it without recalibration.
+  \item \textbf{Scope.} We study a single small model on a single dataset, with two rounds of self-training and one set of hyperparameters (LoRA rank 8, one epoch). Only the two main settings are repeated over three seeds. The conclusions may differ for larger or better-calibrated models.
+  \item \textbf{Consistency signal.} We use the single-pass confidence, which for single-letter answers is the limit of sampled majority voting (\cref{sec:sampling}). We did not run sampled chain-of-thought responses, where the two signals can differ.
+  \item \textbf{Data contamination.} SmolVLM's vision training mixture builds on the datasets used for Idefics2 \citep{marafioti2025smolvlm, laurencon2024matters}, whose released collection, The Cauldron, includes ScienceQA, so the base model may have seen training questions. Our data neither confirm nor rule this out. Base accuracy is 67.0\% on train, 64.2\% on validation, and 65.8\% on test; train exceeds validation ($p = 0.02$), but test differs significantly from neither ($p = 0.31$ and $0.30$). Contamination would affect all compared models alike, since they start from the same base model, but it could contribute to the very low training loss on the filtered set.
+  \item \textbf{Input choices.} The main prompts omit the \texttt{hint} field, which adds 2.7 points to the base model but does not change the comparison with the filtered model; we did not train with the hint. Image splitting is disabled; it did not change base accuracy but may interact with fine-tuning.
+  \item \textbf{Bias and calibration.} We use the confidence without recalibration and do not correct the letter bias, for example by permuting the options or balancing pseudo-labels across letters. \Cref{sec:letter} suggests that such corrections could matter.
 \end{itemize}
 
 \section{Conclusion}
-We asked whether a small vision-language model can improve on visual question answering by training on its own high-consensus outputs. Reading option probabilities at the correct position gives a cheap, single-pass consistency signal that clearly separates more reliable from less reliable pseudo-labels. Fine-tuning on these pseudo-labels, however, does not improve accuracy, with or without filtering, while fine-tuning on ground-truth labels for the same questions improves it by 12.4 points. Self-training mainly makes the model more confident in what it already believes, including its mistakes, which is how errors propagate across rounds.
+We asked whether a small vision-language model can improve on visual question answering by training on its own confident outputs. Reading option probabilities at the correct position gives a cheap, single-pass confidence that clearly separates more reliable from less reliable pseudo-labels. Fine-tuning on these pseudo-labels, however, does not improve accuracy, with or without filtering and for any threshold we tried, while fine-tuning on ground-truth labels for the same questions improves it by 11.3 points. Self-training mainly makes the model more confident in what it already believes, including a systematic bias against one answer letter, and a second round confirms that this lets more wrong labels through the filter and lowers accuracy.
 
-For the final report, we plan to (1) evaluate on the full test split, (2) compare the softmax confidence with the sampled-mode signal at $k = 8$, (3) run a second round of self-training to measure error propagation directly, (4) ablate $\tau$, the LoRA rank, and the number of epochs, and (5) test whether adding the \texttt{hint} field or recalibrating the confidence changes the outcome.
+Several directions could change this outcome: using sampled chain-of-thought rationales as pseudo-labels, so that targets carry information beyond the predicted letter; debiasing or recalibrating the confidence before filtering, for example by averaging over option permutations; training with the hint as context; and testing larger, better-calibrated models, as well as more rounds and other LoRA ranks and training lengths.
 
 \bibliography{references}
 \bibliographystyle{icml2026}
