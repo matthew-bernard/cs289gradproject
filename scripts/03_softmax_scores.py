@@ -17,6 +17,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--adapter", default=None, help="LoRA adapter directory to evaluate")
     ap.add_argument("--no-image-splitting", action="store_true")
+    ap.add_argument("--hint", action="store_true", help="prepend the hint field as 'Context: ...'")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
@@ -36,7 +37,7 @@ def main():
     todo = [i for i in idx if i not in done]
     for step, i in enumerate(todo, 1):
         ex = ds[i]
-        inputs = processor(text=chat_text(processor, ex), images=ex["image"].convert("RGB"),
+        inputs = processor(text=chat_text(processor, ex, args.hint), images=ex["image"].convert("RGB"),
                            return_tensors="pt").to(device)
         inputs["pixel_values"] = inputs["pixel_values"].to(dtype)
         with torch.inference_mode():

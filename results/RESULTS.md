@@ -89,3 +89,64 @@ Observations:
 - The same training on the same questions with gold labels gains 12.4 points (p < 0.001) and
   lowers confidence on wrong answers. The training setup works; the missing ingredient is the
   roughly 22% of pseudo-labels that are wrong and cannot be corrected without outside signal.
+
+## Final experiments: full test split, seeds, second round, tau sweep (Dec 10–11)
+
+Full tables: `results/final_analysis.md` (written by `scripts/07_final_analysis.py`). Figures:
+`final-report/figures/` (written by `scripts/08_final_figures.py`). Queue: `scripts/run_final_experiments.sh`,
+log in `results/final_queue_status.txt`. All runs use the same LoRA settings as above; seeds change
+the data order and the LoRA initialization, not the training set.
+
+The 500-question numbers above are reproduced exactly (the full-split runs give the same
+prediction on all 500 subset questions). On all 2,017 test questions:
+
+| Model | Train n | Pseudo-label acc | Test acc | Fixed / broken vs base | p (McNemar) | Conf on wrong |
+|---|---:|---:|---:|---:|---:|---:|
+| Base | — | — | 0.658 | — | — | 0.807 |
+| Filtered tau = 0.9, seeds 0/1/2 | 3,985 | 0.780 | 0.654 / 0.653 / 0.660 (0.656 ± 0.004) | 44/51, 39/48, 50/45 | 0.54, 0.39, 0.68 | 0.91–0.93 |
+| No filter tau = 0, seeds 0/1/2 | 6,218 | 0.670 | 0.657 / 0.659 / 0.655 (0.657 ± 0.002) | 32/33, 32/29, 29/35 | 1.00, 0.80, 0.53 | 0.92–0.94 |
+| Filtered tau = 0.5 | 5,972 | 0.685 | 0.652 | 29 / 41 | 0.19 | 0.939 |
+| Filtered tau = 0.7 | 5,068 | 0.726 | 0.654 | 38 / 46 | 0.45 | 0.934 |
+| Filtered tau = 0.95 | 3,555 | 0.807 | 0.631 | 37 / 91 | < 0.001 | 0.924 |
+| Round 2, tau = 0.9 | 5,451 | 0.706 | 0.647 | 45 / 67 | 0.05 | 0.966 |
+| Oracle (tau = 0.9 questions, gold labels) | 3,985 | 1.000 | 0.771 | 353 / 125 | < 0.001 | 0.646 |
+
+Observations:
+- No pseudo-label setting improves on the base model, on any seed or any tau. Seed-to-seed spread
+  (sd 0.2–0.4 points) is smaller than any effect worth reporting. tau = 0.95 makes the model
+  significantly worse (-2.7 points).
+- Second round: the round-1 model, rescoring the training split, passes 5,451 questions at
+  tau = 0.9 instead of 3,985, but the kept labels are less accurate (0.706 vs 0.780), so the number
+  of wrong labels admitted nearly doubles (876 -> 1,604). It reproduces its own round-1 labels on the
+  3,985 questions it was trained on; the growth comes from the 2,233 questions it never saw, where
+  1,467 now pass tau = 0.9 at 0.504 accuracy (base accuracy on them: 0.474). The round-2 model is
+  1.1 points below base (p = 0.05) and the most overconfident (conf on wrong answers 0.966).
+- Letter bias: gold answers are A 35.3%, B 36.0%, C 18.6%, D 9.7%, E 0.4%, but the base model
+  answers A only 14.9% of the time and B 51.8%. Base accuracy is 0.366 on gold-A questions vs
+  0.850 on gold-B. The tau = 0.9 pseudo-labels are only 10.6% A (gold share in train: 36.6%), and
+  tau = 0.95 only 8.8%; the tau = 0.95 model drops to 0.278 on gold-A questions, which accounts
+  for its whole loss (-63 of -54 net). The oracle's net gain of +228 questions comes from gold-A
+  questions (+281): gold labels mostly remove the bias against A, which confident pseudo-labels
+  reinforce.
+- Trivial baselines on the full test split: random guessing 0.355, always A 0.353, always B 0.360.
+- Base accuracy by split: train 0.6702, validation 0.6423, test 0.6579. Train vs validation
+  differs (z = 2.33, p = 0.02), but train vs test (p = 0.31) and validation vs test (p = 0.30) do
+  not, so the split comparison gives no clear sign of memorized training questions.
+
+## Hint ablation (Dec 11)
+
+`scripts/run_hint_eval.sh`: same scoring, with the question's `hint` field prepended as
+`Context: ...` when it is non-empty (1,257 of 2,017 test questions have one).
+
+| Model | Acc, no hint | Acc, with hint | Fixed / broken | p (McNemar) | Questions with a hint: no hint -> hint |
+|---|---:|---:|---:|---:|---:|
+| Base | 0.658 | 0.685 | 124 / 69 | < 0.001 | 0.556 -> 0.600 |
+| Filtered tau = 0.9 (seed 0) | 0.654 | 0.682 | 116 / 60 | < 0.001 | 0.542 -> 0.586 |
+
+- The hint adds 2.7 points to the base model, so it explains only a small part of the gap to
+  the 80.0% reported for SmolVLM-500M (Marafioti et al. 2025, VLMEvalKit). Other prompt
+  differences (VLMEvalKit's template, generation instead of letter probabilities) are untested.
+- The filtered model stays 0.3 points below base with the hint as well, so the main comparison
+  does not depend on this input choice.
+- The letter bias persists with the hint (base answers A 15.7% of the time, accuracy on gold-A
+  questions 0.397).

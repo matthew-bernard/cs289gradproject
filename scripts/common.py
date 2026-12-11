@@ -40,19 +40,20 @@ def load_model(device, dtype, adapter=None):
     return model
 
 
-def build_prompt(ex):
+def build_prompt(ex, hint=False):
     choices = list(ex["choices"])
     opts = "\n".join(f"{LETTERS[i]}. {c}" for i, c in enumerate(choices))
+    context = f"Context: {ex['hint']}\n" if hint and ex.get("hint") else ""
     return (
-        f"Question: {ex['question']}\n{opts}\n"
+        f"{context}Question: {ex['question']}\n{opts}\n"
         f"Answer with a single letter ({', '.join(LETTERS[:len(choices)])})."
     )
 
 
-def chat_text(processor, ex):
+def chat_text(processor, ex, hint=False):
     """Chat-formatted prompt ending right after the assistant prefill " Answer:"."""
     messages = [{"role": "user", "content": [
-        {"type": "image"}, {"type": "text", "text": build_prompt(ex)},
+        {"type": "image"}, {"type": "text", "text": build_prompt(ex, hint)},
     ]}]
     return processor.apply_chat_template(messages, add_generation_prompt=True) + PREFILL
 

@@ -8,6 +8,7 @@ own high-consensus outputs (no ground-truth labels used for the training signal)
 measure the effect on ScienceQA accuracy.
 
 ## Documents
+- Final report (in progress), ICML template: `final-report/final-report.tex`; figures from `scripts/08_final_figures.py`
 - First draft, ICML template (with fine-tuning results and figures): `first-draft/first-draft.tex` / `first-draft/first-draft.pdf`
 - Progress report: `progress.qmd` / `progress.pdf`
 - Outline: `outline.qmd` / `outline.pdf`
@@ -79,3 +80,11 @@ The fine-tuning loop, run from `scripts/` (works on CUDA, Apple MPS, or CPU):
 
 `scripts/run_finetune.sh` runs steps 3 and 4 for all three training sets, and
 `scripts/06_make_figures.py` regenerates the paper figures from `results/scores/`.
+
+Final-report experiments (full 2,017-question test split, seeds 0–2, a second self-training
+round, a tau sweep, and a hint ablation):
+
+    scripts/run_final_experiments.sh   # full queue; status in results/final_queue_status.txt
+    scripts/run_hint_eval.sh           # base and filtered tau=0.9 scored with the hint as context
+    scripts/07_final_analysis.py       # tables and exact tests -> results/final_analysis.md
+    scripts/08_final_figures.py        # figures -> final-report/figures/
